@@ -18,7 +18,8 @@
     {
       "matchManagers": ["gomod"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "groupName": "go minor and patch"
+      "groupName": "go minor and patch",
+      "automerge": true
     },
     {
       "matchManagers": ["github-actions"],
@@ -60,7 +61,14 @@
       "groupName": "go toolchain",
       "rangeStrategy": "bump",
       "addLabels": ["go"],
+      "separateMinorPatch": true,
       "automerge": false
+    },
+    {
+      "matchManagers": ["mise", "gomod"],
+      "matchDepNames": ["go"],
+      "matchUpdateTypes": ["patch"],
+      "automerge": true
     }
   ]
 }
