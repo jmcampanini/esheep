@@ -10,7 +10,7 @@ go = "1.27.4"
 golangci-lint = "2.15.0"
 goreleaser = "2.20.3"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
-node = "26.13.1"
+node = "26.14.0"
 "npm:markdownlint-cli2" = "0.24.2"
 
 [env]
