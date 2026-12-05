@@ -56,6 +56,20 @@ func TestPaginateBoundsSessionsAndHits(t *testing.T) {
 	}
 }
 
+func TestPaginateFromEndKeepsEachSessionsLastHits(t *testing.T) {
+	report := pagedReport(3, 1)
+
+	page := report.Paginate(Page{FromEnd: true, HitLimit: 2})
+
+	first := page.Sessions[0]
+	if len(first.Hits) != 2 || first.Hits[0].Line != 2 || first.Hits[1].Line != 3 || first.OmittedHits != 1 {
+		t.Errorf("first session = %+v with %d omitted; want lines 2-3 of 3, 1 omitted", first.Hits, first.OmittedHits)
+	}
+	if second := page.Sessions[1]; len(second.Hits) != 1 || second.Hits[0].Line != 1 || second.OmittedHits != 0 {
+		t.Errorf("second session = %+v with %d omitted; want its only hit, 0 omitted", second.Hits, second.OmittedHits)
+	}
+}
+
 func TestPaginateCursorWalksEverySessionOnce(t *testing.T) {
 	report := pagedReport(1, 1, 1, 1, 1)
 
@@ -132,7 +146,7 @@ func TestParseCursorRejectsMalformedValues(t *testing.T) {
 }
 
 func TestRequestPageResolve(t *testing.T) {
-	limit, hitLimit, zero := 3, 7, 0
+	limit, hitLimit, maxBytes, zero := 3, 7, 900, 0
 	cursor := Cursor{Path: "/p.jsonl", SortTime: time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)}.String()
 	bad := "!"
 	tests := []struct {
@@ -145,6 +159,14 @@ func TestRequestPageResolve(t *testing.T) {
 		{name: "explicit limits", request: RequestPage{HitLimit: &hitLimit, Limit: &limit}, want: Page{HitLimit: 7, Limit: 3}},
 		{name: "all", request: RequestPage{All: true}, want: Page{}},
 		{name: "cursor", request: RequestPage{Cursor: &cursor}, want: Page{After: Cursor{Path: "/p.jsonl", SortTime: time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)}, HitLimit: 5, Limit: 10}},
+		{name: "last hits", request: RequestPage{FromEnd: true, HitLimit: &hitLimit}, want: Page{FromEnd: true, HitLimit: 7, Limit: 10}},
+		{name: "text under the default cap", request: RequestPage{FullText: true}, want: Page{FullText: true, HitLimit: 5, Limit: 10, MaxTextBytes: 24000}},
+		{name: "text under a given cap", request: RequestPage{FullText: true, MaxBytes: &maxBytes}, want: Page{FullText: true, HitLimit: 5, Limit: 10, MaxTextBytes: 900}},
+		{name: "all text whole", request: RequestPage{All: true, FullText: true}, want: Page{FullText: true}},
+		{name: "all from the end", request: RequestPage{All: true, FromEnd: true}, wantErr: true},
+		{name: "all with a text cap", request: RequestPage{All: true, FullText: true, MaxBytes: &maxBytes}, wantErr: true},
+		{name: "text cap without text", request: RequestPage{MaxBytes: &maxBytes}, wantErr: true},
+		{name: "zero text cap", request: RequestPage{FullText: true, MaxBytes: &zero}, wantErr: true},
 		{name: "all with limit", request: RequestPage{All: true, Limit: &limit}, wantErr: true},
 		{name: "all with hit limit", request: RequestPage{All: true, HitLimit: &hitLimit}, wantErr: true},
 		{name: "zero limit", request: RequestPage{Limit: &zero}, wantErr: true},
@@ -164,7 +186,8 @@ func TestRequestPageResolve(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Resolve(): %v", err)
 			}
-			if got.Limit != test.want.Limit || got.HitLimit != test.want.HitLimit || got.After.Path != test.want.After.Path || !got.After.SortTime.Equal(test.want.After.SortTime) {
+			if got.Limit != test.want.Limit || got.HitLimit != test.want.HitLimit || got.After.Path != test.want.After.Path || !got.After.SortTime.Equal(test.want.After.SortTime) ||
+				got.FromEnd != test.want.FromEnd || got.FullText != test.want.FullText || got.MaxTextBytes != test.want.MaxTextBytes {
 				t.Errorf("Resolve() = %+v, want %+v", got, test.want)
 			}
 		})

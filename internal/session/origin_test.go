@@ -111,7 +111,7 @@ func TestSessionOriginsUseOnlyRecordedInitiation(t *testing.T) {
 		{name: "memory", metadata: `{"thread_source":"memory_consolidation"}`, want: OriginAgent},
 		{name: "internal wins", metadata: `{"source":{"internal":"guardian"},"thread_source":"user"}`, want: OriginAgent},
 		{name: "subagent wins", metadata: `{"source":{"subagent":{"other":"guardian"}},"thread_source":"user"}`, want: OriginSubagent},
-		{name: "subagent label only", metadata: `{"thread_source":"subagent"}`, want: OriginUnknown},
+		{name: "subagent label only", metadata: `{"thread_source":"subagent"}`, want: OriginSubagent},
 		{name: "guardian label only", metadata: `{"thread_source":"guardian_review"}`, want: OriginUnknown},
 		{name: "future", metadata: `{"source":{"future":{"mode":"background"}},"thread_source":"future"}`, want: OriginUnknown},
 	} {

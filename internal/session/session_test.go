@@ -2,11 +2,13 @@ package session
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -194,6 +196,135 @@ func TestListIncludesSubagentsOnRequest(t *testing.T) {
 	if len(report.Sessions) != 7 || subagents != 4 {
 		t.Fatalf("sessions = %d with %d subagents, want 7 with 4", len(report.Sessions), subagents)
 	}
+}
+
+func TestClaudeMarksTranscriptsAnywhereBeneathSubagents(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "project", "main")
+	writeTranscript(t, session+".jsonl", time.Now(), claudeUserLine(t, "start the workflow"))
+	writeTranscript(t, filepath.Join(session, "subagents", "agent-a.jsonl"), time.Now(), claudeUserLine(t, "explore"))
+	writeTranscript(t, filepath.Join(session, "subagents", "workflows", "wf_1", "agent-b.jsonl"), time.Now(), claudeUserLine(t, "review"))
+	roots := Roots{Claude: root}
+
+	listed := List(context.Background(), roots, Filter{})
+	all := List(context.Background(), roots, Filter{IncludeSubagents: true})
+
+	if len(listed.Sessions) != 1 || listed.Sessions[0].ID != "main" || listed.Sessions[0].Subagent {
+		t.Errorf("default listing = %+v, want only the main session", listed.Sessions)
+	}
+	subagents := map[string]bool{}
+	for _, entry := range all.Sessions {
+		subagents[entry.ID] = entry.Subagent && entry.Origin.Kind == OriginSubagent
+	}
+	if want := map[string]bool{"main": false, "agent-a": true, "agent-b": true}; !maps.Equal(subagents, want) {
+		t.Errorf("subagent sessions = %v, want %v", subagents, want)
+	}
+
+	narrowed := Roots{Claude: filepath.Join(session, "subagents")}
+	if listed := List(context.Background(), narrowed, Filter{}); len(listed.Sessions) != 0 {
+		t.Errorf("default listing of a subagents root = %+v, want none", listed.Sessions)
+	}
+	for _, entry := range List(context.Background(), narrowed, Filter{IncludeSubagents: true}).Sessions {
+		if !entry.Subagent {
+			t.Errorf("session %q under a subagents root is not a subagent", entry.ID)
+		}
+	}
+}
+
+func TestClaudeTitleIsTheLatestCustomTitle(t *testing.T) {
+	placeholder := `{"type":"custom-title","customTitle":"lets look at the release pl...","sessionId":"s"}`
+	prompt := claudeUserLine(t, "lets look at the release plan")
+	for _, test := range []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{name: "retitled", lines: []string{placeholder, prompt, `{"type":"custom-title","customTitle":"Review the Release Plan","sessionId":"s"}`}, want: "Review the Release Plan"},
+		{name: "written again unchanged", lines: []string{placeholder, prompt, placeholder}, want: "lets look at the release pl..."},
+		{name: "custom title over an earlier generated one", lines: []string{`{"type":"ai-title","aiTitle":"Generated"}`, prompt, `{"type":"custom-title","customTitle":"Chosen"}`}, want: "Chosen"},
+		{name: "only title is before the tail", lines: []string{placeholder, prompt, claudeUserLine(t, strings.Repeat("filler ", 12000))}, want: "lets look at the release pl..."},
+		{name: "title text quoted in a message", lines: []string{prompt, claudeUserLine(t, `the record is {"customTitle":"Quoted"}`)}, want: ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTranscript(t, filepath.Join(root, "project", "session.jsonl"), time.Now(), test.lines...)
+
+			report := List(context.Background(), Roots{Claude: root}, Filter{})
+
+			if len(report.Sessions) != 1 || report.Sessions[0].Title != test.want {
+				t.Errorf("List = %+v, want one session titled %q", report.Sessions, test.want)
+			}
+		})
+	}
+}
+
+func TestCodexTitlesComeFromTheHomeIndex(t *testing.T) {
+	rollout := func(home, directory, id string) {
+		writeTranscript(t, filepath.Join(home, directory, "rollout-2026-11-20T10-00-00-"+id+".jsonl"), time.Now(),
+			`{"type":"session_meta","payload":{"id":"`+id+`","cwd":"/work"}}`,
+			`{"type":"event_msg","payload":{"type":"user_message","message":"hello"}}`)
+	}
+	titles := func(report ListReport) map[string]string {
+		found := map[string]string{}
+		for _, entry := range report.Sessions {
+			found[entry.ID] = entry.Title
+		}
+		return found
+	}
+	roots := func(home string) Roots {
+		return Roots{CodexArchivedSessions: filepath.Join(home, "archived_sessions"), CodexHome: home, CodexSessions: filepath.Join(home, "sessions")}
+	}
+
+	t.Run("latest name for each ID", func(t *testing.T) {
+		home := t.TempDir()
+		rollout(home, "sessions", "active")
+		rollout(home, "archived_sessions", "archived")
+		rollout(home, "sessions", "unnamed")
+		writeTranscript(t, filepath.Join(home, "session_index.jsonl"), time.Now(),
+			`{"id":"active","thread_name":"First name","updated_at":"2026-11-20T10:00:00Z"}`,
+			`{"id":"archived","thread_name":"Archived name","updated_at":"2026-11-20T10:01:00Z"}`,
+			`not json`,
+			`{"id":"gone","thread_name":"No such session","updated_at":"2026-11-20T10:02:00Z"}`,
+			`{"id":"active","thread_name":"Renamed","updated_at":"2026-11-20T10:03:00Z"}`,
+			`{"id":"active","updated_at":"2026-11-20T10:04:00Z"}`)
+
+		report := List(context.Background(), roots(home), Filter{})
+
+		want := map[string]string{"active": "Renamed", "archived": "Archived name", "unnamed": ""}
+		if !report.Complete || len(report.Diagnostics) != 0 || !maps.Equal(titles(report), want) {
+			t.Errorf("List = complete %v, diagnostics %+v, titles %v; want complete with titles %v", report.Complete, report.Diagnostics, titles(report), want)
+		}
+	})
+
+	t.Run("no index", func(t *testing.T) {
+		home := t.TempDir()
+		rollout(home, "sessions", "active")
+
+		report := List(context.Background(), roots(home), Filter{})
+
+		if want := map[string]string{"active": ""}; !report.Complete || len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != "root-missing" || !maps.Equal(titles(report), want) {
+			t.Errorf("List = complete %v, diagnostics %+v, titles %v; want complete, untitled, and only the missing archive root diagnosed", report.Complete, report.Diagnostics, titles(report))
+		}
+	})
+
+	t.Run("unreadable index", func(t *testing.T) {
+		home := t.TempDir()
+		rollout(home, "sessions", "active")
+		rollout(home, "archived_sessions", "archived")
+		index := filepath.Join(home, "session_index.jsonl")
+		if err := syscall.Mkfifo(index, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		report := List(context.Background(), roots(home), Filter{})
+
+		if report.Complete || len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != "metadata-read" || report.Diagnostics[0].Path != index || report.Diagnostics[0].Harness != HarnessCodex {
+			t.Errorf("List = complete %v, diagnostics %+v; want incomplete with one codex metadata-read for %s", report.Complete, report.Diagnostics, index)
+		}
+		if want := map[string]string{"active": "", "archived": ""}; !maps.Equal(titles(report), want) {
+			t.Errorf("titles = %v, want both sessions listed untitled", titles(report))
+		}
+	})
 }
 
 func TestListFilters(t *testing.T) {

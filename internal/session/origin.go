@@ -44,7 +44,8 @@ const (
 )
 
 // Origin separates recorded initiation from the authorship of events.
-// Evidence contains bounded scalar metadata keyed by native field path.
+// Evidence contains bounded scalar metadata keyed by native field path, and
+// names the convention that set Kind where no field recorded it.
 type Origin struct {
 	Evidence map[string]string `json:"evidence,omitempty"`
 	Kind     OriginKind        `json:"kind"`

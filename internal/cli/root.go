@@ -107,7 +107,9 @@ payload to stdout and diagnostics to stderr; a failure ends with one
 'esheep: <message>' line in every output mode.
 Run 'esheep config' to inspect the effective configuration and resolved
 paths, 'esheep config --help' for every configuration key, and 'esheep
-help exit-codes' for exit statuses and the failure format.
+help exit-codes' for exit statuses and the failure format. 'esheep help
+harnesses' states what is read for each harness, and 'esheep help origin'
+how a session's and an event's origin are decided.
 
 Common tasks:
   List recent sessions:          esheep sessions list
@@ -152,6 +154,8 @@ Command groups:
 		newCompletionCommand(),
 		newConfigCommand(load),
 		newExitCodesTopic(),
+		newHarnessesTopic(),
+		newOriginTopic(),
 		newSessionsCommand(load, operations),
 	)
 	for _, command := range root.Commands() {

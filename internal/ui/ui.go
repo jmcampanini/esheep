@@ -46,8 +46,14 @@ func WriteSessionListJSON(writer io.Writer, report session.ListReport) error {
 
 // WriteSessionSearch writes a summary of the whole search, then the page's
 // matching sessions grouped with their hits, each hit addressed as a line
-// number within the canonical transcript path.
-func WriteSessionSearch(writer io.Writer, report session.SearchReport) error {
+// number within the canonical transcript path and followed by its text when
+// the report carries it. fromEnd says the page kept each session's last hits,
+// so the hits it left out come earlier in the transcript.
+func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd bool) error {
+	omitted := "more"
+	if fromEnd {
+		omitted = "earlier"
+	}
 	if err := writeSearchSummary(writer, report); err != nil {
 		return err
 	}
@@ -71,9 +77,12 @@ func WriteSessionSearch(writer io.Writer, report session.SearchReport) error {
 				eventTime(hit.Timestamp), eventMetadata(hit.Origin, hit.CallID, hit.ParentCallID), marker, clean(hit.Excerpt)); err != nil {
 				return err
 			}
+			if err := writeEventText(writer, hit.Text, hit.TextCut, hit.TextBytes); err != nil {
+				return err
+			}
 		}
 		if entry.OmittedHits > 0 {
-			if _, err := fmt.Fprintf(writer, "  %d more %s in this session\n", entry.OmittedHits, plural(entry.OmittedHits, "hit", "hits")); err != nil {
+			if _, err := fmt.Fprintf(writer, "  %d %s %s in this session\n", entry.OmittedHits, omitted, plural(entry.OmittedHits, "hit", "hits")); err != nil {
 				return err
 			}
 		}
@@ -131,17 +140,23 @@ func writePeekEvent(writer io.Writer, event session.Event) error {
 		eventTime(event.Timestamp), eventMetadata(event.Origin, event.CallID, event.ParentCallID), markers); err != nil {
 		return err
 	}
-	if event.Text != "" {
-		for _, line := range strings.Split(event.Text, "\n") {
+	return writeEventText(writer, event.Text, event.TextCut, event.TextBytes)
+}
+
+// writeEventText writes an event's text indented under its line, then a note
+// when a cap cut the text from textBytes bytes.
+func writeEventText(writer io.Writer, text string, cut bool, textBytes int) error {
+	if text != "" {
+		for _, line := range strings.Split(text, "\n") {
 			if _, err := fmt.Fprintln(writer, strings.TrimRight("    "+strings.Map(printableKeepingTabs, line), " ")); err != nil {
 				return err
 			}
 		}
 	}
-	if !event.TextCut {
+	if !cut {
 		return nil
 	}
-	_, err := fmt.Fprintf(writer, "    (text cut: %d of %d bytes shown)\n", len(event.Text), event.TextBytes)
+	_, err := fmt.Fprintf(writer, "    (text cut: %d of %d bytes shown)\n", len(text), textBytes)
 	return err
 }
 

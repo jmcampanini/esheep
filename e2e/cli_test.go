@@ -524,7 +524,7 @@ func TestSessionsWorkflow(t *testing.T) {
 	}
 
 	unmatched := runEsheep(t, environment, "sessions", "peek", "--id", compressedID, "--line", "1")
-	if unmatched.exitCode != 1 || unmatched.stdout != "" || !strings.Contains(unmatched.stderr, "esheep: no event to return on line 1;") {
+	if unmatched.exitCode != 1 || unmatched.stdout != "" || !strings.Contains(unmatched.stderr, "esheep: no event to return on line 1 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)\n") {
 		t.Fatalf("peek of an undecoded line = %#v, want exit 1 without events", unmatched)
 	}
 

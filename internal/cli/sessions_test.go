@@ -194,7 +194,7 @@ func TestSessionsSearchPassesQuery(t *testing.T) {
 	}
 
 	code, _, stderr := runCommandWithOperations(t, sessionLoader(t), operations,
-		"sessions", "search", "GOMODCACHE", "--role", "tool", "--tool", "Bash", "--errors",
+		"sessions", "search", "GOMODCACHE", "--role", "tool", "--tool", "Bash", "--errors", "--script-calls",
 		"--id", "first", "--id", "second,third")
 
 	if code != 0 {
@@ -203,7 +203,7 @@ func TestSessionsSearchPassesQuery(t *testing.T) {
 	if gotQuery.Pattern == nil || !gotQuery.Pattern.MatchString("gomodcache lives here") {
 		t.Errorf("pattern = %v, want case-insensitive match", gotQuery.Pattern)
 	}
-	if gotQuery.Role != session.RoleTool || gotQuery.Tool != "Bash" || !gotQuery.ErrorsOnly || gotQuery.Raw {
+	if gotQuery.Role != session.RoleTool || gotQuery.Tool != "Bash" || !gotQuery.ErrorsOnly || !gotQuery.ScriptCalls || gotQuery.Raw {
 		t.Errorf("query = %+v", gotQuery)
 	}
 	if !slices.Equal(gotFilter.IDs, []string{"first", "second", "third"}) {
@@ -257,6 +257,55 @@ func TestSessionsSearchReturnsOnePageByDefault(t *testing.T) {
 	}
 }
 
+func TestSessionsSearchFullTextReadsTheReturnedHits(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "claude")
+	if err := os.MkdirAll(filepath.Join(root, "project"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := `{"type":"user","timestamp":"2026-11-20T10:00:00Z","message":{"role":"user","content":"review the plan"}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:05Z","message":{"role":"assistant","content":[{"type":"text","text":"Reading it now."}]}}
+{"type":"assistant","timestamp":"2026-11-20T10:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"The plan holds.\nShip it on Friday."}]}}
+`
+	if err := os.WriteFile(filepath.Join(root, "project", "session.jsonl"), []byte(transcript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(options config.LoadOptions) (config.LoadResult, error) {
+		options.Env = map[string]string{"HOME": base, "XDG_CONFIG_HOME": filepath.Join(base, "config")}
+		return config.Load(options)
+	}
+	operations := commandOperations{sessionSearch: session.Search}
+	finalReply := []string{"sessions", "search", ".", "--harness", "claude", "--claude-sessions-path", root, "--role", "assistant", "--hit-limit", "1", "--from-end", "--full-text"}
+
+	code, stdout, stderr := runCommandWithOperations(t, load, operations, finalReply...)
+
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "\n    The plan holds.\n    Ship it on Friday.\n  1 earlier hit in this session\n") || strings.Contains(stdout, "    Reading it now.") {
+		t.Errorf("stdout = %q, want only the final reply's text indented under its hit", stdout)
+	}
+
+	code, stdout, stderr = runCommandWithOperations(t, load, operations, append(finalReply, "--max-bytes", "8", "--json")...)
+
+	if code != 0 || stderr != "" {
+		t.Fatalf("JSON exit code = %d, stderr = %q", code, stderr)
+	}
+	var report session.SearchReport
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != 1 {
+		t.Fatalf("JSON report = %+v, want one session with one hit", report)
+	}
+	if hit := report.Sessions[0].Hits[0]; hit.Line != 3 || hit.Text != "The plan" || !hit.TextCut || hit.TextBytes != 34 {
+		t.Errorf("JSON hit = %+v, want line 3 cut to %q of 34 bytes", hit, "The plan")
+	}
+}
+
 func TestSessionsUntilDateEndsAtNextLocalMidnight(t *testing.T) {
 	var got session.Filter
 	operations := commandOperations{
@@ -299,6 +348,9 @@ func TestSessionsInvalidValuesFailBeforeConfiguration(t *testing.T) {
 		{name: "all with limit", args: []string{"sessions", "search", "x", "--all", "--limit", "3"}},
 		{name: "zero hit limit", args: []string{"sessions", "search", "x", "--hit-limit", "0"}},
 		{name: "malformed cursor", args: []string{"sessions", "search", "x", "--cursor", "!"}},
+		{name: "all from the end", args: []string{"sessions", "search", "x", "--all", "--from-end"}},
+		{name: "text cap without text", args: []string{"sessions", "search", "x", "--max-bytes", "900"}},
+		{name: "raw with script calls", args: []string{"sessions", "search", "x", "--raw", "--script-calls"}},
 		{name: "peek without ID", args: []string{"sessions", "peek", "--line", "4"}},
 		{name: "peek without line", args: []string{"sessions", "peek", "--id", "session"}},
 		{name: "peek descending line range", args: []string{"sessions", "peek", "--id", "session", "--line", "9-4"}},
@@ -416,13 +468,13 @@ func TestSessionsPeekPassesQueryAndWritesEvents(t *testing.T) {
 	}
 
 	code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations,
-		"sessions", "peek", "--id", "abc", "--line", "4,9-12", "--line", "20", "--context", "2", "--max-bytes", "900", "--subagents")
+		"sessions", "peek", "--id", "abc", "--line", "4,9-12", "--line", "20", "--context", "2", "--max-bytes", "900", "--subagents", "--script-calls")
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	wantLines := []session.LineRange{{First: 4, Last: 4}, {First: 9, Last: 12}, {First: 20, Last: 20}}
-	if gotQuery.ID != "abc" || gotQuery.Context != 2 || gotQuery.MaxBytes != 900 || !gotQuery.IncludeSubagents || !slices.Equal(gotQuery.Lines, wantLines) {
+	if gotQuery.ID != "abc" || gotQuery.Context != 2 || gotQuery.MaxBytes != 900 || !gotQuery.IncludeSubagents || !gotQuery.ScriptCalls || !slices.Equal(gotQuery.Lines, wantLines) {
 		t.Errorf("query = %+v", gotQuery)
 	}
 	if gotRoots.Claude != "/roots/claude" || gotRoots.Pi != "/roots/pi" {
@@ -511,6 +563,10 @@ func TestWorkCommandsUseSharedHomeOverridesAndLabelOutput(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	index := `{"id":"work","thread_name":"Plan the migration","updated_at":"2026-11-20T10:00:00Z"}` + "\n"
+	if err := os.WriteFile(filepath.Join(root, "session_index.jsonl"), []byte(index), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, source := range []string{"toml", "environment", "flag"} {
 		t.Run(source, func(t *testing.T) {
 			env := map[string]string{"HOME": base, "XDG_CONFIG_HOME": filepath.Join(base, "config")}
@@ -553,8 +609,8 @@ func TestWorkCommandsUseSharedHomeOverridesAndLabelOutput(t *testing.T) {
 						t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 					}
 					if !test.json {
-						if !strings.Contains(stdout, "chatgpt-work") || !strings.Contains(stdout, path) || !strings.Contains(stdout, "archived") {
-							t.Errorf("stdout = %q, want Work label and canonical path", stdout)
+						if !strings.Contains(stdout, "chatgpt-work") || !strings.Contains(stdout, path) || !strings.Contains(stdout, "archived") || !strings.Contains(stdout, "Plan the migration") {
+							t.Errorf("stdout = %q, want Work label, indexed title, and canonical path", stdout)
 						}
 						return
 					}
@@ -566,7 +622,7 @@ func TestWorkCommandsUseSharedHomeOverridesAndLabelOutput(t *testing.T) {
 						t.Fatalf("JSON report = %+v", report)
 					}
 					entry := report.Sessions[0]
-					if entry.Harness != session.HarnessChatGPTWork || entry.Path != path || entry.ID != "work" || !entry.Archived {
+					if entry.Harness != session.HarnessChatGPTWork || entry.Path != path || entry.ID != "work" || !entry.Archived || entry.Title != "Plan the migration" {
 						t.Errorf("JSON session = %+v", entry)
 					}
 					if strings.HasPrefix(test.name, "search") && (len(entry.Hits) != 1 || entry.Hits[0].Line != 2 || entry.Hits[0].Role != session.RoleAssistant) {

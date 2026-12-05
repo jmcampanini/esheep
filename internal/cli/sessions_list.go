@@ -15,26 +15,29 @@ func newSessionsListCommand(load configLoader, operations commandOperations) *co
 		Use:   "list",
 		Short: "List historical sessions, most recent first",
 		Long: `List historical sessions under the configured session roots, most
-recently started first. Claude Code, Pi, and Cowork usually need only a short
-metadata read. Codex and Work transcripts are read in full to collect workspace
-roots across saved turns. Cowork audits are read until a supported conversation
-event and a start time are found, or the end of the file. With a period,
-each candidate transcript is also scanned until its first event in the period
-or the end of the file.
+recently started first. Claude Code and Pi usually need only a short read of
+a transcript's opening lines, and Claude Code also the end of the file for
+the current title. Codex and Work transcripts are read in full to collect
+workspace roots across saved turns. Cowork audits are read until a supported
+conversation event and a start time are found, or the end of the file. A
+session whose harness recorded no origin is also read up to its first user
+message. With a period, each candidate transcript is also scanned until its
+first event in the period or the end of the file.
 
 Each row carries the harness, session ID, recorded start time (or file
-modification time when unavailable), archive state, recorded origin, project
-directories, title where the grammar records one, and the canonical transcript
-path.
-Subagent and sidechain transcripts are excluded unless --subagents is
-set. --since and --until keep sessions with at least one recorded event
-in the period. Best-effort fields a grammar does not record appear as -.
+modification time when unavailable), archive state, origin, project
+directories, title where one is recorded, and the canonical transcript path.
+Subagent sessions are excluded unless --subagents is set. Those are the
+transcripts a harness marks as subagents and the sessions a convention
+recognizes as delegated. --since and --until keep sessions with at least
+one recorded event in the period. Best-effort fields a grammar does not
+record appear as -.
 
 The command exits nonzero when filesystem failures prevent a complete
 inventory; a missing session root merely skips that location with a
 diagnostic.
 
-` + sessionHarnessHelp + `
+` + sessionTopicsHelp + `
 
 ` + sessionIDHelp + `
 
@@ -43,6 +46,12 @@ diagnostic.
 ` + ui.ColorContractHelp + `
 
 ` + sessionPeriodHelp + `
+
+Under a period, undated events never qualify. List reports undated-events
+for a session with undated events when none of its events qualify before the
+end of the file. That diagnostic does not change complete. List stops at a
+session's first qualifying event and reports malformed-lines only for the
+portion scanned.
 
 ` + ui.JSONContractHelp + `
 

@@ -46,7 +46,7 @@ func TestSearchDisplaysKindsOriginsAndRelationships(t *testing.T) {
 	}}}
 	var output bytes.Buffer
 
-	if err := WriteSessionSearch(&output, report); err != nil {
+	if err := WriteSessionSearch(&output, report, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -112,6 +112,30 @@ func TestPeekTextKeepsEventLinesAndReportsWhatIsNotShown(t *testing.T) {
 	}
 }
 
+func TestSearchTextPrintsAHitsTextUnderItsLine(t *testing.T) {
+	t.Parallel()
+	report := session.SearchReport{Sessions: []session.Match{{
+		Session: session.Session{Harness: session.HarnessClaude, Path: "/claude/a.jsonl"},
+		Hits: []session.Hit{
+			{Excerpt: "first line second…", Kind: session.KindMessage, Line: 4, Role: session.RoleUser, Text: "first line\nsecond\x1b[31m", TextBytes: 90, TextCut: true},
+			{Excerpt: "no text read", Kind: session.KindMessage, Line: 9, Role: session.RoleAssistant},
+		},
+	}}}
+	var output bytes.Buffer
+
+	if err := WriteSessionSearch(&output, report, false); err != nil {
+		t.Fatal(err)
+	}
+
+	want := "first line second…\n    first line\n    second [31m\n    (text cut: 22 of 90 bytes shown)\n  :9 "
+	if !strings.Contains(output.String(), want) {
+		t.Errorf("output lacks the first hit's text between the two hit lines:\n%s", output.String())
+	}
+	if !strings.HasSuffix(output.String(), "no text read\n") {
+		t.Errorf("output prints text for a hit that carries none:\n%s", output.String())
+	}
+}
+
 func TestSearchTextSummarizesThePageFirst(t *testing.T) {
 	t.Parallel()
 	cursor := "CURSOR"
@@ -136,7 +160,7 @@ func TestSearchTextSummarizesThePageFirst(t *testing.T) {
 	}
 	var output bytes.Buffer
 
-	if err := WriteSessionSearch(&output, report); err != nil {
+	if err := WriteSessionSearch(&output, report, false); err != nil {
 		t.Fatal(err)
 	}
 

@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -100,7 +101,10 @@ type Session struct {
 // Hit is one matching event addressed by its transcript line number.
 // CallID joins calls and results within a Path and ParentCallID.
 // ParentCallID names the spawning call in the enclosing Cowork scope.
-// An empty CallID means the relationship is unknown.
+// An empty CallID means the relationship is unknown. Text is the event's
+// recorded text, present only once SearchReport.ReadText read it;
+// TextCut marks text shortened to a cap, and TextBytes is then the size of
+// the whole recorded text.
 type Hit struct {
 	CallID       string      `json:"call_id,omitempty"`
 	Error        bool        `json:"error,omitempty"`
@@ -110,8 +114,15 @@ type Hit struct {
 	Origin       EventOrigin `json:"origin"`
 	ParentCallID string      `json:"parent_call_id,omitempty"`
 	Role         Role        `json:"role"`
+	Text         string      `json:"text,omitempty"`
+	TextBytes    int         `json:"text_bytes,omitempty"`
+	TextCut      bool        `json:"text_cut,omitempty"`
 	Timestamp    time.Time   `json:"timestamp,omitzero"`
 	Tool         string      `json:"tool,omitempty"`
+
+	// position finds the hit again in its transcript: its 1-based place
+	// among the events a scan visits, or its line number for a raw hit.
+	position int
 }
 
 // Match is one session together with its returned matching events, in
@@ -122,6 +133,8 @@ type Match struct {
 	Hits        []Hit `json:"hits"`
 	MatchedHits int   `json:"matched_hits"`
 	OmittedHits int   `json:"omitted_hits"`
+
+	adapter adapter
 }
 
 // Diagnostic is a stable record of a session-reading issue.
@@ -134,15 +147,16 @@ type Diagnostic struct {
 
 // Diagnostic codes.
 const (
-	codeMalformedLines  = "malformed-lines"
-	codeMetadataInvalid = "metadata-invalid"
-	codeMetadataRead    = "metadata-read"
-	codeRootDisabled    = "root-disabled"
-	codeRootMissing     = "root-missing"
-	codeRootUnusable    = "root-unusable"
-	codeTranscriptRead  = "transcript-read"
-	codeUndatedEvents   = "undated-events"
-	codeWalk            = "walk"
+	codeMalformedLines   = "malformed-lines"
+	codeMetadataInvalid  = "metadata-invalid"
+	codeMetadataRead     = "metadata-read"
+	codeRootDisabled     = "root-disabled"
+	codeRootMissing      = "root-missing"
+	codeRootUnusable     = "root-unusable"
+	codeSubagentExcluded = "subagent-excluded"
+	codeTranscriptRead   = "transcript-read"
+	codeUndatedEvents    = "undated-events"
+	codeWalk             = "walk"
 )
 
 // affectsCompleteness reports whether a diagnostic means results may be
@@ -199,12 +213,14 @@ const (
 )
 
 // Roots locates session storage. Codex and ChatGPT Work share active and
-// archive roots. Empty roots are omitted; an explicitly selected harness
-// with no roots produces a diagnostic. Callers resolve root aliases.
+// archive roots, and CodexHome holds the title index of both. Empty roots
+// are omitted; an explicitly selected harness with no roots produces a
+// diagnostic. Callers resolve root aliases.
 type Roots struct {
 	Claude                string
 	ClaudeCowork          string
 	CodexArchivedSessions string
+	CodexHome             string
 	CodexSessions         string
 	Pi                    string
 }
@@ -282,13 +298,15 @@ func (ids idFilter) matches(id string) bool {
 // SearchQuery selects events within a session transcript. A nil Pattern
 // matches every event that passes the structural criteria. Raw matches
 // Pattern against undecoded transcript lines and ignores the structural
-// criteria.
+// criteria. ScriptCalls also considers the commands and MCP calls a Codex
+// script ran without failing.
 type SearchQuery struct {
-	ErrorsOnly bool
-	Pattern    *regexp.Regexp
-	Raw        bool
-	Role       Role
-	Tool       string
+	ErrorsOnly  bool
+	Pattern     *regexp.Regexp
+	Raw         bool
+	Role        Role
+	ScriptCalls bool
+	Tool        string
 }
 
 // ParseSince interprets a lower bound as a day count
@@ -337,6 +355,14 @@ type adapter interface {
 	scan(path string, visit func(event) bool) (int, error)
 }
 
+// scriptCallAdapter is an adapter whose grammar records the calls a script
+// ran and yields the ones that did not fail only on request.
+type scriptCallAdapter interface {
+	adapter
+	// withScriptCalls returns the adapter that yields those calls too.
+	withScriptCalls() adapter
+}
+
 // transcript is one discovered session file.
 type transcript struct {
 	identity fileIdentity
@@ -355,7 +381,7 @@ type located struct {
 // List inventories historical sessions under the configured roots, most
 // recently started first.
 func List(ctx context.Context, roots Roots, filter Filter) ListReport {
-	sessions, _, diagnostics, complete := collect(ctx, roots, filter)
+	sessions, _, diagnostics, complete := collect(ctx, roots, filter, false)
 	report := ListReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period()}
 	if !filter.hasPeriod() {
 		for _, entry := range sessions {
@@ -424,7 +450,7 @@ func qualifiesInPeriod(entry located, filter Filter) periodScan {
 // at least one matching event, most recently started first. Paginate selects
 // a bounded part of the report.
 func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) SearchReport {
-	sessions, sources, diagnostics, complete := collect(ctx, roots, filter)
+	sessions, sources, diagnostics, complete := collect(ctx, roots, filter, query.ScriptCalls)
 	report := SearchReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), Sources: sources}
 
 	results := parallelMap(ctx, sessions, func(entry located) scanResult {
@@ -448,7 +474,7 @@ func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) 
 			})
 		}
 		if len(result.hits) != 0 {
-			report.Sessions = append(report.Sessions, Match{Session: entry, Hits: result.hits, MatchedHits: len(result.hits)})
+			report.Sessions = append(report.Sessions, Match{Session: entry, Hits: result.hits, MatchedHits: len(result.hits), adapter: sessions[index].adapter})
 			report.MatchedHits += len(result.hits)
 			report.Sources[sessions[index].source].MatchedSessions++
 		}
@@ -482,7 +508,9 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 		result.hits, result.err = scanRaw(entry.session.Path, query.Pattern)
 		return result
 	}
+	position := 0
 	result.malformed, result.err = entry.adapter.scan(entry.session.Path, func(e event) bool {
+		position++
 		if e.subagent && !filter.IncludeSubagents {
 			return true
 		}
@@ -496,6 +524,7 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 			}
 			return true
 		}
+		hit.position = position
 		result.hits = append(result.hits, hit)
 		return true
 	})
@@ -505,14 +534,20 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 func scanRaw(path string, pattern *regexp.Regexp) ([]Hit, error) {
 	var hits []Hit
 	err := forEachLine(path, func(line int, data []byte) bool {
-		loc := pattern.FindIndex(data)
-		if loc == nil {
-			return true
+		if hit, ok := matchRawLine(line, data, pattern); ok {
+			hits = append(hits, hit)
 		}
-		hits = append(hits, Hit{Excerpt: excerpt(string(data), []int{loc[0], loc[1]}), Kind: KindRaw, Line: line, Origin: EventOrigin{Kind: EventOriginUnknown}, Role: RoleRaw})
 		return true
 	})
 	return hits, err
+}
+
+func matchRawLine(line int, data []byte, pattern *regexp.Regexp) (Hit, bool) {
+	loc := pattern.FindIndex(data)
+	if loc == nil {
+		return Hit{}, false
+	}
+	return Hit{Excerpt: excerpt(string(data), loc), Kind: KindRaw, Line: line, Origin: EventOrigin{Kind: EventOriginUnknown}, Role: RoleRaw, position: line}, true
 }
 
 func matchEvent(e event, query SearchQuery) (Hit, bool) {
@@ -547,10 +582,15 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 }
 
 // collect discovers, describes, filters, and orders the sessions in scope and
-// reports the session roots it considered.
-func collect(ctx context.Context, roots Roots, filter Filter) ([]located, []Source, []Diagnostic, bool) {
+// reports the session roots it considered. An ID names a session whether or
+// not it is a subagent, so an ID filter identifies subagent transcripts too
+// and diagnoses the matches it leaves out as subagents. A transcript left
+// out as a subagent does not claim its file, so another path to that file is
+// still collected. scriptCalls has Codex transcripts also yield the commands
+// and MCP calls a script ran without failing.
+func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool) {
 	var diagnostics []Diagnostic
-	selectedRoots := harnessRoots(roots, filter.Harnesses)
+	selectedRoots := harnessRoots(roots, filter.Harnesses, scriptCalls)
 	if len(filter.Harnesses) != 0 {
 		diagnostics = disabledHarnessDiagnostics(selectedRoots)
 	}
@@ -576,7 +616,7 @@ func collect(ctx context.Context, roots Roots, filter Filter) ([]located, []Sour
 			continue
 		}
 		seenRoots[root.root] = struct{}{}
-		transcripts, status, rootDiagnostics := discoverRoot(root, filter.IncludeSubagents)
+		transcripts, status, rootDiagnostics := discoverRoot(root, filter.IncludeSubagents || len(filter.IDs) != 0)
 		diagnostics = append(diagnostics, rootDiagnostics...)
 		source := len(sources)
 		sources = append(sources, Source{Harness: root.harness, Path: root.root, Status: status})
@@ -586,11 +626,14 @@ func collect(ctx context.Context, roots Roots, filter Filter) ([]located, []Sour
 			if _, duplicate := seen[t.identity]; duplicate {
 				continue
 			}
-			seen[t.identity] = struct{}{}
+			excluded := t.subagent && !filter.IncludeSubagents
+			if !excluded {
+				seen[t.identity] = struct{}{}
+			}
 			if filter.ArchiveState != ArchiveAll && root.archiveState != ArchiveAll && root.archiveState != filter.ArchiveState {
 				continue
 			}
-			if t.subagent && !filter.IncludeSubagents {
+			if excluded && len(filter.IDs) == 0 {
 				continue
 			}
 			kept = append(kept, t)
@@ -598,6 +641,9 @@ func collect(ctx context.Context, roots Roots, filter Filter) ([]located, []Sour
 
 		metas := parallelMap(ctx, kept, func(t transcript) describedSession {
 			meta := root.adapter.meta(t, filter.IDs)
+			if meta.eligible && meta.err == nil && meta.session.Origin.Kind == OriginUnknown {
+				meta.err = recognizeConvention(root.adapter, &meta.session)
+			}
 			if root.archiveState != ArchiveAll {
 				meta.session.Archived = root.archiveState == ArchiveArchived
 			}
@@ -614,12 +660,19 @@ func collect(ctx context.Context, roots Roots, filter Filter) ([]located, []Sour
 				})
 				continue
 			}
-			if !meta.eligible || meta.session.Path == "" || (meta.session.Subagent && !filter.IncludeSubagents) {
+			if !meta.eligible || meta.session.Path == "" || !filter.matchesSession(meta.session) {
 				continue
 			}
-			if filter.matchesSession(meta.session) {
-				sessions = append(sessions, located{adapter: root.adapter, session: meta.session, source: source})
+			if meta.session.Subagent && !filter.IncludeSubagents {
+				if len(filter.IDs) != 0 {
+					diagnostics = append(diagnostics, Diagnostic{
+						Code: codeSubagentExcluded, Harness: meta.session.Harness, Path: meta.session.Path,
+						Message: fmt.Sprintf("session %q matches --id but is a subagent session; pass --subagents to include subagent sessions", meta.session.ID),
+					})
+				}
+				continue
 			}
+			sessions = append(sessions, located{adapter: root.adapter, session: meta.session, source: source})
 		}
 	}
 	for _, diagnostic := range diagnostics {
@@ -660,13 +713,17 @@ type harnessRoot struct {
 	setting      string
 }
 
-func harnessRoots(roots Roots, harnesses []Harness) []harnessRoot {
+func harnessRoots(roots Roots, harnesses []Harness, scriptCalls bool) []harnessRoot {
+	codex := codexAdapter{scriptCalls: scriptCalls}
+	if roots.CodexHome != "" {
+		codex.titles = &codexTitles{path: filepath.Join(roots.CodexHome, codexTitleIndex)}
+	}
 	all := []harnessRoot{
 		// Archive locations take ownership before overlapping active locations.
-		{adapter: codexAdapter{}, archiveState: ArchiveArchived, harness: HarnessCodex, root: roots.CodexArchivedSessions, setting: "[sessions.codex].home"},
+		{adapter: codex, archiveState: ArchiveArchived, harness: HarnessCodex, root: roots.CodexArchivedSessions, setting: "[sessions.codex].home"},
 		{adapter: claudeAdapter{}, archiveState: ArchiveActive, harness: HarnessClaude, root: roots.Claude, setting: "[sessions.claude].path"},
 		{adapter: coworkAdapter{root: roots.ClaudeCowork}, harness: HarnessClaudeCowork, root: roots.ClaudeCowork, setting: "[sessions.claude-cowork].path"},
-		{adapter: codexAdapter{}, archiveState: ArchiveActive, harness: HarnessCodex, root: roots.CodexSessions, setting: "[sessions.codex].home"},
+		{adapter: codex, archiveState: ArchiveActive, harness: HarnessCodex, root: roots.CodexSessions, setting: "[sessions.codex].home"},
 		{adapter: piAdapter{}, archiveState: ArchiveActive, harness: HarnessPi, root: roots.Pi, setting: "[sessions.pi].path"},
 	}
 	if len(harnesses) == 0 {

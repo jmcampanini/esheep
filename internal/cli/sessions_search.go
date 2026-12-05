@@ -15,11 +15,15 @@ func newSessionsSearchCommand(load configLoader, operations commandOperations) *
 	var cursor string
 	var errorsOnly bool
 	var filterFlags sessionFilterFlags
+	var fromEnd bool
+	var fullText bool
 	var hitLimit int
 	var jsonOutput bool
 	var limit int
+	var maxBytes int
 	var raw bool
 	var role string
+	var scriptCalls bool
 	var tool string
 	command := &cobra.Command{
 		Use:   "search [pattern]",
@@ -33,20 +37,23 @@ against what was actually said or done, not escaped JSON: user text,
 assistant text, and tool calls and results (tool arguments and output). The
 pattern is a case-insensitive Go regular expression and is optional when
 --tool or --errors already select events. An empty pattern fails with exit 1;
-use '.' to select every event that has text. A hit carries an excerpt, not
-the whole event: 'sessions peek' prints a hit's complete text and the
-events around it.
+use '.' to select every event that has text. A hit carries an excerpt of the
+event. --full-text adds the event's complete text, and 'sessions peek' prints
+a hit's complete text with the events around it.
 
 --id limits which sessions are searched; it does not select events. A pattern,
 --tool, or --errors is still required. 'sessions list' with --id locates a
-session without searching its content.
+session without searching its content. Subagent sessions are searched only
+with --subagents. Those are the transcripts a harness marks as subagents and
+the sessions a convention recognizes as delegated.
 
 Search always scans every selected transcript, then returns one page of the
 results. Sessions follow the documented session order below; hits within a
 session follow transcript line order. A page holds at most --limit sessions
-(default 10), each with its first --hit-limit hits (default 5). --all returns
-every matching session with every hit and cannot combine with --limit or
---hit-limit; both limits must be at least 1. When more sessions remain, the
+(default 10), each with its first --hit-limit hits (default 5). --from-end
+keeps each session's last --hit-limit hits instead. --all returns every
+matching session with every hit and cannot combine with --limit, --hit-limit,
+or --from-end; both limits must be at least 1. When more sessions remain, the
 report carries a cursor: pass it to --cursor with the same search to return
 the sessions after that page. A cursor marks a position in the session order,
 so sessions that start after it was issued appear only on a new first page,
@@ -54,24 +61,59 @@ and a cursor that names no remaining position returns an empty page. To see
 more hits from one session, select it with --id and raise --hit-limit.
 Stopping at a limit exits 0.
 
+--full-text adds the complete recorded text of every returned hit, the text
+'sessions peek' prints for that event. The page is chosen first and only its
+transcripts are read again, so the limits bound the work. Each hit's text is
+cut at --max-bytes bytes (default 24000) at a UTF-8 boundary. --max-bytes
+requires --full-text and must be at least 1. --all returns every hit's text
+whole and cannot combine with --max-bytes. A raw hit's text is its undecoded
+line. Each returned hit is matched again in that second read and reported
+as it is then. The first read alone decides --since and --until membership
+and whether embedded child events are included. When a returned hit is no
+longer a match on its line, that session is reported as a transcript-read
+diagnostic and its hits keep only their excerpts.
+
+Two searches read the first user event and the last assistant event of each
+session on a page, which is how most sessions began and ended. Where a
+message's text blocks are decoded as separate events, these searches return
+only its first or last block. The last assistant event can be a progress
+update when the session stopped mid-turn. A session with no matching event
+is absent from a search, so 'sessions list' with the same filters shows
+which sessions a search left out. A page holds --limit sessions, so raise
+--limit or follow the cursor until "remaining_sessions" is 0, and raise
+--max-bytes when a hit reports "text_cut":
+
+  esheep sessions search . --role user --hit-limit 1 --full-text \
+    --limit 1000 --json
+  esheep sessions search . --role assistant --hit-limit 1 --from-end \
+    --full-text --limit 1000 --json
+
 --role limits matching to user, assistant, or tool events. --tool limits to
 calls of and results from one tool. --errors keeps only tool results whose
-grammar flags a failure. Codex and ChatGPT Work transcripts flag a failure on
-the command or MCP call a tool call ran, not on that tool call's own result,
-which cannot match. A failed command or MCP call is a call and a result on
-one transcript line with a shared "call_id"; a failed command has no tool
-name. Transcripts without those records flag failures only on MCP calls.
---raw drops to byte-level
+grammar flags a failure. Tool calls and results have the role tool, so --tool
+and --errors combine with no other --role value. --raw drops to byte-level
 matching against the undecoded lines and cannot combine with --role, --tool,
---errors, --since, or --until.
+--errors, --script-calls, --since, or --until.
 
-Codex and ChatGPT Work limitations: decoded search omits web-search events.
-Where a transcript records each command and MCP call that a tool call ran,
-decoded search omits the ones that did not fail, and their output is decoded
-only where that tool call returned it. A failed one can match twice under
-different tool names, once in its own events and once in that tool call's.
-Other transcripts may report one MCP call twice under different tool names.
-Use --raw to inspect those records in qualifying transcripts.
+Codex and ChatGPT Work run commands and MCP calls from scripts. A transcript
+records the script as one tool call and one result. Newer transcripts also
+record each command and MCP call the script ran, as a call and a result on
+one transcript line with a shared "call_id". The call's timestamp is the
+recorded start and the result's the recorded completion, so their difference
+is the time between the two. Either falls back to the record's own timestamp
+when the transcript does not record it. A command's own recorded duration can
+be shorter and is not decoded. A command has no tool name.
+
+A failure is flagged on the command or MCP call, never on the script's own
+result, so --errors matches those. Failed commands and MCP calls are always
+decoded. --script-calls also decodes the ones that did not fail. Without it
+their output is searched only where the script's result repeats it, and
+output the script did not pass on cannot match. With it, output the script
+repeats matches twice, once in the command's result and once in the
+script's; a failed command's output always can. Transcripts without those
+records flag failures only on MCP calls and may report one MCP call twice
+under different tool names. Decoded search omits web-search events. Use --raw
+to inspect records that are not decoded.
 
 Cowork decoded search supports user and assistant text, tool_use inputs,
 and tool_result text. Thinking, images, documents, system events, rate-limit
@@ -80,7 +122,7 @@ is_error flags match --errors; a session-level result.is_error is not a tool
 failure. Unknown tool names remain unset when the call is absent from the
 saved history. Use --raw to inspect other records in qualifying audits.
 
-` + sessionHarnessHelp + `
+` + sessionTopicsHelp + `
 
 ` + sessionIDHelp + `
 
@@ -93,7 +135,10 @@ prevent a complete search.
 ` + sessionPeriodHelp + `
 
 With a period, hits are matching events within that period. A session that
-started earlier contributes its qualifying events.
+started earlier contributes its qualifying events. Undated events never
+qualify. Search reports undated-events for events that match its other
+criteria but lack usable timestamps. That diagnostic does not change
+complete. --raw cannot combine with --since or --until.
 
 ` + ui.JSONContractHelp + `
 
@@ -111,34 +156,30 @@ Counts cover only readable history: "complete" still reports whether the scan
 read every selected file.
 
 Text output begins with the same summary: matched and returned counts, the
-sources, and the next cursor when more sessions remain. A session whose hits
-were cut ends with a line counting the omitted hits.
+sources, and the next cursor when more sessions remain. A session with
+omitted hits ends with a line counting them, which are the earlier ones
+under --from-end. With --full-text each hit's text follows its line,
+indented four spaces, with a note after text the cap cut.
 
 Search sessions also contain "hits", the returned matching events;
 "matched_hits", every matching event in the session; and "omitted_hits", the
-matching events this page left out. Each hit
-contains "line", the 1-based transcript line number; "role", the event role;
-"kind", one of message, tool_call, tool_result, or raw; and "excerpt", a
-window of up to 160 bytes starting up to 40 bytes before
-the match, expanded to UTF-8 boundaries with whitespace collapsed and
-ellipses marking omitted text. Without a text match the window starts at
-the beginning. "tool" names a known tool, "timestamp" is an RFC 3339 event
-time when known, and "error": true appears only for a known tool failure.
+matching events this page left out. Each hit contains "line", the 1-based
+transcript line number; "role", the event role; "kind", one of message,
+tool_call, tool_result, or raw; and "excerpt", a window of up to 160 bytes
+starting up to 40 bytes before the match, expanded to UTF-8 boundaries with
+whitespace collapsed and ellipses marking omitted text. Without a text match
+the window starts at the beginning. "tool" names a known tool, "timestamp"
+is an RFC 3339 event time when known, and "error": true appears only for a
+known tool failure.
+With --full-text a hit also contains "text", omitted when the event recorded
+no text or the cap is smaller than its first character. "text_cut": true
+appears when the cap cut the text, with "text_bytes", the size of the whole
+recorded text.
 
 Each hit has its own "origin" object with "kind": unknown, human, agent,
-harness, or tool. Role describes the transcript channel, not human authorship.
-Assistant messages and tool calls have agent origin; results have tool origin,
-meaning the recorded tool-result channel (including harness error text).
-Claude and Cowork user-message origin.kind maps human to human,
-task-notification to harness, and peer or coordinator to agent. Absent or null
-origin falls back to turnOrigin: human, peer, and task_notification map to
-human, agent, and harness. Conflicting mapped origins mean unknown. Evidence
-includes only the origin.kind scalar, turnOrigin, and promptSource;
-promptSource alone never establishes authorship. Unknown labels remain unknown.
-Codex user.text, legacy user messages, and Pi user messages have unknown origin.
-Injected text remains excluded according to the harness metadata; a non-meta
-task notification is a message with harness origin. Raw hits have unknown
-origin and no decoded call relationships.
+harness, or tool, saying what produced the event. 'esheep help origin'
+defines the kinds and their evidence. Raw hits have unknown origin and no
+decoded call relationships.
 
 "call_id", when recorded, identifies a tool call or the call a result belongs
 to. "parent_call_id" identifies the enclosing call for every Cowork child
@@ -154,19 +195,34 @@ and shows origin and recorded call IDs.`,
 		Example: `  esheep sessions search timeout --harness codex --since 7d
   esheep sessions search timeout --since 7d --cursor CURSOR
   esheep sessions search . --id SESSION_ID --hit-limit 50
-  esheep sessions search --errors --since 7d --json`,
+  esheep sessions search --errors --since 7d --json
+  esheep sessions search . --role user --hit-limit 1 --full-text --json
+  esheep sessions search 'mise run' --harness codex --script-calls`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
 			requestFilter, err := filterFlags.requestFilter(time.Now())
 			if err != nil {
 				return err
 			}
-			requestQuery := session.RequestQuery{Errors: errorsOnly, Pattern: strings.Join(args, ""), Raw: raw, Role: role, Tool: tool}
+			requestQuery := session.RequestQuery{Errors: errorsOnly, Pattern: strings.Join(args, ""), Raw: raw, Role: role, ScriptCalls: scriptCalls, Tool: tool}
 			filter, query, err := session.ResolveSearch(requestFilter, requestQuery)
 			if err != nil {
 				return err
 			}
-			page, err := pageFlags(command, all, cursor, hitLimit, limit).Resolve()
+			requestPage := session.RequestPage{All: all, FromEnd: fromEnd, FullText: fullText}
+			if command.Flags().Changed("cursor") {
+				requestPage.Cursor = &cursor
+			}
+			if command.Flags().Changed("hit-limit") {
+				requestPage.HitLimit = &hitLimit
+			}
+			if command.Flags().Changed("limit") {
+				requestPage.Limit = &limit
+			}
+			if command.Flags().Changed("max-bytes") {
+				requestPage.MaxBytes = &maxBytes
+			}
+			page, err := requestPage.Resolve()
 			if err != nil {
 				return err
 			}
@@ -176,12 +232,15 @@ and shows origin and recorded call IDs.`,
 				return err
 			}
 			report := operations.sessionSearch(command.Context(), sessionRoots(loaded), filter, query).Paginate(page)
+			if page.FullText {
+				report = report.ReadText(command.Context(), query, page.MaxTextBytes)
+			}
 
 			if jsonOutput {
 				if err := ui.WriteSessionSearchJSON(command.OutOrStdout(), report); err != nil {
 					return err
 				}
-			} else if err := ui.WriteSessionSearch(command.OutOrStdout(), report); err != nil {
+			} else if err := ui.WriteSessionSearch(command.OutOrStdout(), report, page.FromEnd); err != nil {
 				return err
 			}
 			if err := ui.WriteSessionDiagnostics(command.ErrOrStderr(), report.Diagnostics); err != nil {
@@ -197,27 +256,15 @@ and shows origin and recorded call IDs.`,
 	command.Flags().BoolVar(&all, "all", false, "return every matching session and hit")
 	command.Flags().StringVar(&cursor, "cursor", "", "return the sessions after the page that printed this cursor")
 	command.Flags().BoolVar(&errorsOnly, "errors", false, "keep only tool results flagged as failures")
+	command.Flags().BoolVar(&fromEnd, "from-end", false, "keep each session's last --hit-limit hits instead of its first")
+	command.Flags().BoolVar(&fullText, "full-text", false, "add each returned hit's complete recorded text")
 	command.Flags().IntVar(&hitLimit, "hit-limit", session.DefaultHitLimit, "return at most this many hits per session")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "emit one JSON document")
 	command.Flags().IntVar(&limit, "limit", session.DefaultLimit, "return at most this many sessions")
+	command.Flags().IntVar(&maxBytes, "max-bytes", session.DefaultTextBytes, "cut each hit's --full-text text at this many bytes")
 	command.Flags().BoolVar(&raw, "raw", false, "match the pattern against undecoded transcript lines")
 	command.Flags().StringVar(&role, "role", "", "limit to events by role (user, assistant, tool)")
+	command.Flags().BoolVar(&scriptCalls, "script-calls", false, "also decode the commands and MCP calls a Codex script ran without failing")
 	command.Flags().StringVar(&tool, "tool", "", "limit to calls of and results from one tool")
 	return command
-}
-
-// pageFlags converts the page flag values into the request form, leaving
-// unset flags nil so defaults and conflicts resolve in one place.
-func pageFlags(command *cobra.Command, all bool, cursor string, hitLimit, limit int) session.RequestPage {
-	page := session.RequestPage{All: all}
-	if command.Flags().Changed("cursor") {
-		page.Cursor = &cursor
-	}
-	if command.Flags().Changed("hit-limit") {
-		page.HitLimit = &hitLimit
-	}
-	if command.Flags().Changed("limit") {
-		page.Limit = &limit
-	}
-	return page
 }

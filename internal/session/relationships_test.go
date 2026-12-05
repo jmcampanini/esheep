@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -144,6 +145,94 @@ func TestCodexFailedItemsBecomeACallAndAFailedResult(t *testing.T) {
 		if hit.Kind != KindToolResult || !hit.Error || hit.Line != index+4 {
 			t.Errorf("error hit %d = %+v, want the failed result on line %d", index, hit, index+4)
 		}
+	}
+}
+
+func TestCodexScriptCallsThatDidNotFailAreReturnedOnRequest(t *testing.T) {
+	root := t.TempDir()
+	writeTranscript(t, filepath.Join(root, "items.jsonl"), time.Now(),
+		`{"type":"session_meta","payload":{"id":"items","history_mode":"paginated"}}`,
+		`{"timestamp":"2026-11-08T06:35:38Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"script","name":"exec","input":"run the checks"}}`,
+		`{"timestamp":"2026-11-08T06:35:44Z","type":"event_msg","payload":{"type":"item_completed","started_at_ms":1794119739000,"completed_at_ms":1794119743000,"item":{"type":"CommandExecution","id":"exec-1","command":["bash","-lc","go test"],"status":"completed","exit_code":0,"aggregated_output":"ok all packages"}}}`,
+		`{"timestamp":"2026-11-08T06:35:44Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"exec-2","server":"db","tool":"query","arguments":{"sql":"select"},"status":"completed","result":{"content":[{"type":"text","text":"one row"}],"isError":false}}}}`,
+		`{"timestamp":"2026-11-08T06:35:45Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"script","output":"ok all packages"}}`)
+	roots := Roots{CodexSessions: root}
+	lines := []LineRange{{1, 5}}
+	output := SearchQuery{Pattern: regexp.MustCompile("ok all packages")}
+
+	withheld, err := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: lines})
+	if err != nil {
+		t.Fatalf("Peek() error = %v", err)
+	}
+	returned, err := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: lines, ScriptCalls: true})
+	if err != nil {
+		t.Fatalf("Peek(script calls) error = %v", err)
+	}
+	_, lineErr := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: []LineRange{{3, 3}}})
+	_, headerErr := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: []LineRange{{1, 1}}, ScriptCalls: true})
+	scriptOnly := Search(context.Background(), roots, Filter{}, output)
+	output.ScriptCalls = true
+	both := Search(context.Background(), roots, Filter{}, output)
+
+	if withheld.TotalEvents != 2 || len(withheld.Events) != 2 || withheld.Events[0].Line != 2 || withheld.Events[1].Line != 5 {
+		t.Errorf("Peek() = %d events of %d: %+v; want only the script's call and result", len(withheld.Events), withheld.TotalEvents, withheld.Events)
+	}
+	want := []Event{
+		{Kind: KindToolCall, Line: 2, Text: "run the checks", CallID: "script", Tool: "exec"},
+		{Kind: KindToolCall, Line: 3, Text: `["bash","-lc","go test"]`, CallID: "exec-1"},
+		{Kind: KindToolResult, Line: 3, Text: "ok all packages", CallID: "exec-1"},
+		{Kind: KindToolCall, Line: 4, Text: `{"sql":"select"}`, CallID: "exec-2", Tool: "query"},
+		{Kind: KindToolResult, Line: 4, Text: "one row", CallID: "exec-2", Tool: "query"},
+		{Kind: KindToolResult, Line: 5, Text: "ok all packages", CallID: "script", Tool: "exec"},
+	}
+	if returned.TotalEvents != len(want) || len(returned.Events) != len(want) {
+		t.Fatalf("Peek(script calls) = %d events of %d: %+v; want %d", len(returned.Events), returned.TotalEvents, returned.Events, len(want))
+	}
+	for index, got := range returned.Events {
+		expected := want[index]
+		if got.Kind != expected.Kind || got.Line != expected.Line || got.Text != expected.Text || got.CallID != expected.CallID || got.Tool != expected.Tool || got.Error {
+			t.Errorf("event %d = %+v, want %+v", index, got, expected)
+		}
+	}
+	started, completed := time.Date(2026, 11, 8, 6, 35, 39, 0, time.UTC), time.Date(2026, 11, 8, 6, 35, 43, 0, time.UTC)
+	if call, result := returned.Events[1], returned.Events[2]; !call.Timestamp.Equal(started) || !result.Timestamp.Equal(completed) {
+		t.Errorf("command timestamps = %v and %v, want the recorded start %v and completion %v", call.Timestamp, result.Timestamp, started, completed)
+	}
+	if lineErr == nil || !strings.HasSuffix(lineErr.Error(), "on line 3 (a script's call; add --script-calls)") {
+		t.Errorf("Peek(line 3) error = %v, want it to name only --script-calls", lineErr)
+	}
+	if headerErr == nil || strings.Contains(headerErr.Error(), "--script-calls") {
+		t.Errorf("Peek(line 1, script calls) error = %v, want a failure that leaves out the flag already passed", headerErr)
+	}
+	if len(scriptOnly.Sessions) != 1 || len(scriptOnly.Sessions[0].Hits) != 1 || scriptOnly.Sessions[0].Hits[0].Line != 5 {
+		t.Errorf("Search() = %+v, want the output found once, in the script's result", scriptOnly.Sessions)
+	}
+	if len(both.Sessions) != 1 || len(both.Sessions[0].Hits) != 2 || both.Sessions[0].Hits[0].Line != 3 || both.Sessions[0].Hits[1].Line != 5 {
+		t.Errorf("Search(script calls) = %+v, want the output found in the command's result and the script's", both.Sessions)
+	}
+}
+
+func TestWorkSessionHoldingOnlyAScriptCallIsReadOnRequest(t *testing.T) {
+	root := t.TempDir()
+	writeTranscript(t, filepath.Join(root, "work.jsonl"), time.Now(),
+		`{"type":"session_meta","payload":{"id":"work","originator":"codex_work_desktop","history_mode":"paginated"}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-1","command":["bash","-lc","go test"],"status":"completed","aggregated_output":"ok all packages"}}}`)
+	roots := Roots{CodexSessions: root}
+	output := SearchQuery{Pattern: regexp.MustCompile("ok all packages")}
+
+	unrequested := Search(context.Background(), roots, Filter{}, output)
+	output.ScriptCalls = true
+	requested := Search(context.Background(), roots, Filter{}, output)
+	peeked, err := Peek(context.Background(), roots, PeekQuery{ID: "work", Lines: []LineRange{{2, 2}}, ScriptCalls: true})
+
+	if len(unrequested.Sessions) != 0 {
+		t.Errorf("Search() = %+v, want no session", unrequested.Sessions)
+	}
+	if len(requested.Sessions) != 1 || requested.Sessions[0].Harness != HarnessChatGPTWork || len(requested.Sessions[0].Hits) != 1 || requested.Sessions[0].Hits[0].Line != 2 {
+		t.Errorf("Search(script calls) = %+v, want the Work session with the command's result on line 2", requested.Sessions)
+	}
+	if err != nil || len(peeked.Events) != 2 || peeked.Events[1].Text != "ok all packages" {
+		t.Errorf("Peek(script calls) = %+v, error %v; want the command's call and result", peeked.Events, err)
 	}
 }
 

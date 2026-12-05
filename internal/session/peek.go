@@ -79,13 +79,16 @@ func (r LineRange) String() string {
 // events on those transcript lines and Context adds that many returned events
 // before and after them. MaxBytes caps the returned events' total size as
 // compact JSON; zero removes the cap. IncludeSubagents returns embedded child
-// activity, which is otherwise counted but left out.
+// activity, which is otherwise counted but left out. ScriptCalls reads the
+// commands and MCP calls a Codex script ran without failing, which are
+// otherwise not events at all.
 type PeekQuery struct {
 	Context          int
 	ID               string
 	IncludeSubagents bool
 	Lines            []LineRange
 	MaxBytes         int
+	ScriptCalls      bool
 }
 
 // PeekReport holds the selected events of one session in transcript order.
@@ -111,10 +114,14 @@ type PeekReport struct {
 // selected line range holds no returned event. A report whose Complete is
 // false carries the events of the one session found.
 func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error) {
-	sessions, _, diagnostics, complete := collect(ctx, roots, Filter{IDs: []string{query.ID}, IncludeSubagents: true})
+	sessions, _, diagnostics, complete := collect(ctx, roots, Filter{IDs: []string{query.ID}, IncludeSubagents: true}, query.ScriptCalls)
 	report := PeekReport{Complete: complete, Diagnostics: diagnostics}
 	if len(sessions) == 0 {
-		return report, fmt.Errorf("no session has ID %q; 'sessions list --subagents' prints every ID", query.ID)
+		hint := ", and an ID that 'sessions search --script-calls' found needs --script-calls here too"
+		if query.ScriptCalls {
+			hint = ""
+		}
+		return report, fmt.Errorf("no session has ID %q; 'sessions list --subagents' prints the IDs%s", query.ID, hint)
 	}
 	if len(sessions) > 1 {
 		paths := make([]string, 0, len(sessions))
@@ -127,9 +134,11 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 	report.Session = entry.session
 
 	var events []Event
+	var childLines []int
 	malformed, err := entry.adapter.scan(entry.session.Path, func(e event) bool {
 		report.TotalEvents++
 		if e.subagent && !query.IncludeSubagents {
+			childLines = append(childLines, e.line)
 			return true
 		}
 		events = append(events, Event{
@@ -158,9 +167,9 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 		})
 	}
 
-	requested, around, err := query.selectEvents(events)
-	if err != nil {
-		return report, err
+	requested, around, unmatched := query.selectEvents(events)
+	if len(unmatched) != 0 {
+		return report, query.noEventError(entry, unmatched, childLines)
 	}
 	returned := query.fit(events, requested, around)
 	for index := range events {
@@ -175,20 +184,65 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 	return report, nil
 }
 
+// noEventError says why each of the unmatched line ranges returned no event,
+// reading the transcript again for what the peek's own scan does not keep.
+// childLines are the lines of the child events the peek withheld. No event
+// of the peek's own scan is on an unmatched line, so an event that a scan
+// with script calls finds there is a script's call.
+func (q PeekQuery) noEventError(entry located, unmatched []LineRange, childLines []int) error {
+	path := entry.session.Path
+	lastLine := 0
+	err := forEachLine(path, func(line int, _ []byte) bool {
+		lastLine = line
+		return true
+	})
+	var withScriptCalls []int
+	if scripts, ok := entry.adapter.(scriptCallAdapter); ok && !q.ScriptCalls && err == nil {
+		_, err = scripts.withScriptCalls().scan(path, func(e event) bool {
+			withScriptCalls = append(withScriptCalls, e.line)
+			return true
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("read transcript %q: %w", path, err)
+	}
+
+	const rawSearchHint = "'sessions search <pattern> --raw --subagents --id <id>' matches such lines"
+	reasons := make([]string, 0, len(unmatched))
+	for _, lines := range unmatched {
+		within := func(line int) bool { return lines.First <= line && line <= lines.Last }
+		var reason string
+		switch {
+		case slices.ContainsFunc(childLines, within):
+			reason = "child activity; add --subagents"
+		case slices.ContainsFunc(withScriptCalls, within):
+			reason = "a script's call; add --script-calls"
+		case lines.First > lastLine:
+			reason = fmt.Sprintf("past the end; the transcript ends at line %d", lastLine)
+		case lines.Last > lastLine:
+			reason = fmt.Sprintf("not a decoded event, and the transcript ends at line %d; %s", lastLine, rawSearchHint)
+		default:
+			reason = "not a decoded event; " + rawSearchHint
+		}
+		reasons = append(reasons, fmt.Sprintf("%s (%s)", lines, reason))
+	}
+	return fmt.Errorf("no event to return on line %s", strings.Join(reasons, ", "))
+}
+
 // selectEvents returns the indexes of the events on the selected lines, in
-// transcript order, and of their context, nearest first. Events arrive in
-// transcript order, so each line range covers one run of them.
-func (q PeekQuery) selectEvents(events []Event) (requested, around []int, err error) {
+// transcript order, and of their context, nearest first, or the line ranges
+// that hold no event. Events arrive in transcript order, so each line range
+// covers one run of them.
+func (q PeekQuery) selectEvents(events []Event) (requested, around []int, unmatched []LineRange) {
 	const far = -1
 	distance := make([]int, len(events))
 	for index := range distance {
 		distance[index] = far
 	}
-	var unmatched []string
 	for _, lines := range q.Lines {
 		first := slices.IndexFunc(events, func(e Event) bool { return e.Line >= lines.First })
 		if first < 0 || events[first].Line > lines.Last {
-			unmatched = append(unmatched, lines.String())
+			unmatched = append(unmatched, lines)
 			continue
 		}
 		end := first
@@ -203,8 +257,7 @@ func (q PeekQuery) selectEvents(events []Event) (requested, around []int, err er
 		}
 	}
 	if len(unmatched) != 0 {
-		return nil, nil, fmt.Errorf("no event to return on line %s; such a line is past the end, undecoded, unparseable, or child activity that needs --subagents",
-			strings.Join(unmatched, ", "))
+		return nil, nil, unmatched
 	}
 
 	for index, gap := range distance {

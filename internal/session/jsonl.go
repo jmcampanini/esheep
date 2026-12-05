@@ -93,6 +93,21 @@ func readLines(input io.Reader, visit func(int, []byte) bool) error {
 	}
 }
 
+// readTail returns the last limit bytes of a file, or the whole file when it
+// is shorter. The first line of a partial read is usually incomplete.
+func readTail(path string, limit int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(io.NewSectionReader(file, max(0, info.Size()-limit), limit))
+}
+
 type fileIdentity struct {
 	device uint64
 	inode  uint64
