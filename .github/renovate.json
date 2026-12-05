@@ -48,6 +48,12 @@
       "extractVersion": "^v(?<version>.+)$"
     },
     {
+      "description": "goreleaser tags a release before it uploads the archives mise lock records, so wait for the upload.",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["goreleaser"],
+      "minimumReleaseAge": "2 hours"
+    },
+    {
       "description": "Look up the go pin in mise.toml where the go directive in go.mod is looked up, so both see a new release in the same run.",
       "matchManagers": ["mise"],
       "matchDepNames": ["go"],
