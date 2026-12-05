@@ -259,3 +259,27 @@ func TestIDFilterDiagnosesMatchesLeftOutAsSubagents(t *testing.T) {
 		})
 	}
 }
+
+func TestIDFilterFindsAMainSessionAlsoLinkedBeneathSubagents(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "z", "main.jsonl")
+	linked := filepath.Join(root, "a", "subagents", "agent-x.jsonl")
+	writeTranscript(t, main, time.Now(), claudeUserLine(t, "find the needle"))
+	if err := os.MkdirAll(filepath.Dir(linked), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(main, linked); err != nil {
+		t.Skipf("hard links are unavailable: %v", err)
+	}
+	roots := Roots{Claude: root}
+
+	unfiltered := List(context.Background(), roots, Filter{})
+	byID := List(context.Background(), roots, Filter{IDs: []string{"main"}})
+
+	if len(unfiltered.Sessions) != 1 || unfiltered.Sessions[0].Path != main {
+		t.Fatalf("List = %+v, want the main session", unfiltered.Sessions)
+	}
+	if !reflect.DeepEqual(byID.Sessions, unfiltered.Sessions) || len(byID.Diagnostics) != 0 {
+		t.Errorf("List(ID) = %+v with diagnostics %+v, want the session the unfiltered list returns", byID.Sessions, byID.Diagnostics)
+	}
+}

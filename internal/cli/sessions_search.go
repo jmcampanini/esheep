@@ -73,11 +73,13 @@ and whether embedded child events are included. When a returned hit is no
 longer a match on its line, that session is reported as a transcript-read
 diagnostic and its hits keep only their excerpts.
 
-Two searches read the first user message and the last assistant message of
-each session on a page. The last assistant message is the final reply unless
-the session stopped mid-turn. A page holds --limit sessions, so raise --limit
-or follow the cursor until "remaining_sessions" is 0, and raise --max-bytes
-when a hit reports "text_cut":
+Two searches read the first user event and the last assistant event of each
+session on a page, which is how most sessions began and ended. A message a
+harness recorded as several text blocks is several events, and these
+searches return only its first or last block. The last assistant event is a
+progress update when the session stopped mid-turn. A page holds --limit
+sessions, so raise --limit or follow the cursor until "remaining_sessions"
+is 0, and raise --max-bytes when a hit reports "text_cut":
 
   esheep sessions search . --role user --hit-limit 1 --full-text --limit 1000
   esheep sessions search . --role assistant --hit-limit 1 --from-end \

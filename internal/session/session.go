@@ -584,9 +584,10 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 // collect discovers, describes, filters, and orders the sessions in scope and
 // reports the session roots it considered. An ID names a session whether or
 // not it is a subagent, so an ID filter identifies subagent transcripts too
-// and diagnoses the matches it leaves out as subagents. scriptCalls has Codex
-// transcripts also yield the commands and MCP calls a script ran without
-// failing.
+// and diagnoses the matches it leaves out as subagents. A transcript left
+// out as a subagent does not claim its file, so another path to that file is
+// still collected. scriptCalls has Codex transcripts also yield the commands
+// and MCP calls a script ran without failing.
 func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool) {
 	var diagnostics []Diagnostic
 	selectedRoots := harnessRoots(roots, filter.Harnesses, scriptCalls)
@@ -594,7 +595,6 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 		diagnostics = disabledHarnessDiagnostics(selectedRoots)
 	}
 
-	identifySubagents := filter.IncludeSubagents || len(filter.IDs) != 0
 	complete := true
 	var sessions []located
 	var sources []Source
@@ -616,7 +616,7 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 			continue
 		}
 		seenRoots[root.root] = struct{}{}
-		transcripts, status, rootDiagnostics := discoverRoot(root, identifySubagents)
+		transcripts, status, rootDiagnostics := discoverRoot(root, filter.IncludeSubagents || len(filter.IDs) != 0)
 		diagnostics = append(diagnostics, rootDiagnostics...)
 		source := len(sources)
 		sources = append(sources, Source{Harness: root.harness, Path: root.root, Status: status})
@@ -626,11 +626,14 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 			if _, duplicate := seen[t.identity]; duplicate {
 				continue
 			}
-			seen[t.identity] = struct{}{}
+			excluded := t.subagent && !filter.IncludeSubagents
+			if !excluded {
+				seen[t.identity] = struct{}{}
+			}
 			if filter.ArchiveState != ArchiveAll && root.archiveState != ArchiveAll && root.archiveState != filter.ArchiveState {
 				continue
 			}
-			if t.subagent && !identifySubagents {
+			if excluded && len(filter.IDs) == 0 {
 				continue
 			}
 			kept = append(kept, t)
