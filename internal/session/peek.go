@@ -184,8 +184,6 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 	return report, nil
 }
 
-const rawSearchHint = "'sessions search <pattern> --raw --subagents --id <id>' matches such lines"
-
 // noEventError says why each of the unmatched line ranges returned no event,
 // reading the transcript again for what the peek's own scan does not keep.
 // childLines are the lines of the child events the peek withheld. No event
@@ -209,6 +207,7 @@ func (q PeekQuery) noEventError(entry located, unmatched []LineRange, childLines
 		return fmt.Errorf("read transcript %q: %w", path, err)
 	}
 
+	const rawSearchHint = "'sessions search <pattern> --raw --subagents --id <id>' matches such lines"
 	reasons := make([]string, 0, len(unmatched))
 	for _, lines := range unmatched {
 		within := func(line int) bool { return lines.First <= line && line <= lines.Last }

@@ -269,7 +269,7 @@ func TestIDFilterFindsAMainSessionAlsoLinkedBeneathSubagents(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Link(main, linked); err != nil {
-		t.Skipf("hard links are unavailable: %v", err)
+		t.Fatal(err)
 	}
 	roots := Roots{Claude: root}
 
