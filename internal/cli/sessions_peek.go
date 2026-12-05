@@ -29,8 +29,9 @@ without parsing the harness's native transcript.
 ID, as 'sessions list' and 'sessions search' print it. It selects among every
 transcript, including subagent transcripts, whatever the archive state. An ID
 that names no session fails with exit 1; so does an ID that names several
-transcripts, with their paths in the message. Cowork accepts its full scoped
-ID or its local_<id> component.
+transcripts, with their paths in the message. Either failure prints nothing
+on stdout, with --json too. Cowork accepts its full scoped ID or its
+local_<id> component.
 
 --line selects the events on one transcript line (12) or an inclusive range
 of lines (12-20); repeat the flag or separate values with commas to select
@@ -39,11 +40,12 @@ several. --context adds that many events before and after the events of each
 is returned once.
 
 Every --line value must return at least one event. Otherwise peek fails
-with exit 1, prints no events, and says why each such value returned none.
-Its lines are past the end of the transcript, hold child activity that needs
---subagents, hold a script's call that needs --script-calls, or are not
-decoded events, which includes lines that cannot be parsed.
-'sessions search --raw' reads lines that are not decoded events.
+with exit 1, prints nothing on stdout, with --json too, and says why each
+such value returned none. Each such value's lines are past the end of the
+transcript, hold child activity that needs --subagents, hold a script's call
+that needs --script-calls, or are not decoded events, which includes lines
+that cannot be parsed. 'sessions search <pattern> --raw --subagents --id
+<id>' matches lines that are not decoded events.
 
 A peek returns at most --max-bytes bytes of events (default 24000),
 counting each returned event as its compact JSON encoding. The indented
@@ -100,10 +102,9 @@ diagnostic without failing the command.
 The JSON object contains "complete", false when a root or a transcript
 that could carry the ID could not be read; "session", the session object
 'sessions list' describes; "total_events", every event decoded from the
-transcript;
-"events", the returned events in transcript order; "omitted_events", the
-selected events the cap left out; and "next_line", the transcript line of
-the first --line event left out, or null when none was.
+transcript; "events", the returned events in transcript order;
+"omitted_events", the selected events the cap left out; and "next_line", the
+transcript line of the first --line event left out, or null when none was.
 
 Each event contains "line", the 1-based transcript line number, which
 several events can share; "position", the event's 1-based place among all of

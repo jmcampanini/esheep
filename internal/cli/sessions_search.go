@@ -77,13 +77,16 @@ Two searches read the first user event and the last assistant event of each
 session on a page, which is how most sessions began and ended. Where a
 message's text blocks are decoded as separate events, these searches return
 only its first or last block. The last assistant event can be a progress
-update when the session stopped mid-turn. A page holds --limit sessions, so
-raise --limit or follow the cursor until "remaining_sessions" is 0, and
-raise --max-bytes when a hit reports "text_cut":
+update when the session stopped mid-turn. A session with no matching event
+is absent from a search, so 'sessions list' with the same filters shows
+which sessions a search left out. A page holds --limit sessions, so raise
+--limit or follow the cursor until "remaining_sessions" is 0, and raise
+--max-bytes when a hit reports "text_cut":
 
-  esheep sessions search . --role user --hit-limit 1 --full-text --limit 1000
+  esheep sessions search . --role user --hit-limit 1 --full-text \
+    --limit 1000 --json
   esheep sessions search . --role assistant --hit-limit 1 --from-end \
-    --full-text --limit 1000
+    --full-text --limit 1000 --json
 
 --role limits matching to user, assistant, or tool events. --tool limits to
 calls of and results from one tool. --errors keeps only tool results whose
@@ -153,21 +156,21 @@ Counts cover only readable history: "complete" still reports whether the scan
 read every selected file.
 
 Text output begins with the same summary: matched and returned counts, the
-sources, and the next cursor when more sessions remain. A session whose hits
-were cut ends with a line counting the omitted hits, which are the earlier
-ones under --from-end. With --full-text each hit's text follows its line,
+sources, and the next cursor when more sessions remain. A session with
+omitted hits ends with a line counting them, which are the earlier ones
+under --from-end. With --full-text each hit's text follows its line,
 indented four spaces, with a note after text the cap cut.
 
 Search sessions also contain "hits", the returned matching events;
 "matched_hits", every matching event in the session; and "omitted_hits", the
-matching events this page left out. Each hit
-contains "line", the 1-based transcript line number; "role", the event role;
-"kind", one of message, tool_call, tool_result, or raw; and "excerpt", a
-window of up to 160 bytes starting up to 40 bytes before
-the match, expanded to UTF-8 boundaries with whitespace collapsed and
-ellipses marking omitted text. Without a text match the window starts at
-the beginning. "tool" names a known tool, "timestamp" is an RFC 3339 event
-time when known, and "error": true appears only for a known tool failure.
+matching events this page left out. Each hit contains "line", the 1-based
+transcript line number; "role", the event role; "kind", one of message,
+tool_call, tool_result, or raw; and "excerpt", a window of up to 160 bytes
+starting up to 40 bytes before the match, expanded to UTF-8 boundaries with
+whitespace collapsed and ellipses marking omitted text. Without a text match
+the window starts at the beginning. "tool" names a known tool, "timestamp"
+is an RFC 3339 event time when known, and "error": true appears only for a
+known tool failure.
 With --full-text a hit also contains "text", omitted when the event recorded
 no text or the cap is smaller than its first character. "text_cut": true
 appears when the cap cut the text, with "text_bytes", the size of the whole

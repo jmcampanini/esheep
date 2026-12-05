@@ -138,10 +138,11 @@ func TestPeekFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
 		name  string
 		want  string
 	}{
-		{name: "undecoded line", lines: []LineRange{{2, 2}}, want: "on line 2 (not a decoded event; 'sessions search --raw' reads such lines)"},
-		{name: "unparseable line", lines: []LineRange{{3, 3}}, want: "on line 3 (not a decoded event; 'sessions search --raw' reads such lines)"},
+		{name: "undecoded line", lines: []LineRange{{2, 2}}, want: "on line 2 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)"},
+		{name: "unparseable line", lines: []LineRange{{3, 3}}, want: "on line 3 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)"},
+		{name: "undecoded lines up to the end", lines: []LineRange{{2, 9}}, want: "on line 2-9 (not a decoded event, and the transcript ends at line 3; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)"},
 		{name: "past the end", lines: []LineRange{{4, 9}}, want: "on line 4-9 (past the end; the transcript ends at line 3)"},
-		{name: "one of several", lines: []LineRange{{1, 1}, {2, 3}, {7, 7}}, want: "on line 2-3 (not a decoded event; 'sessions search --raw' reads such lines), 7 (past the end; the transcript ends at line 3)"},
+		{name: "one of several", lines: []LineRange{{1, 1}, {2, 3}, {7, 7}}, want: "on line 2-3 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines), 7 (past the end; the transcript ends at line 3)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			report, err := Peek(context.Background(), Roots{Claude: root}, PeekQuery{Context: 2, ID: "session", Lines: test.lines})

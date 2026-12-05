@@ -117,7 +117,7 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 	sessions, _, diagnostics, complete := collect(ctx, roots, Filter{IDs: []string{query.ID}, IncludeSubagents: true}, query.ScriptCalls)
 	report := PeekReport{Complete: complete, Diagnostics: diagnostics}
 	if len(sessions) == 0 {
-		hint := ", and a session only 'sessions search --script-calls' finds needs --script-calls here too"
+		hint := ", and an ID that 'sessions search --script-calls' found needs --script-calls here too"
 		if query.ScriptCalls {
 			hint = ""
 		}
@@ -184,6 +184,8 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 	return report, nil
 }
 
+const rawSearchHint = "'sessions search <pattern> --raw --subagents --id <id>' matches such lines"
+
 // noEventError says why each of the unmatched line ranges returned no event,
 // reading the transcript again for what the peek's own scan does not keep.
 // childLines are the lines of the child events the peek withheld. No event
@@ -210,7 +212,7 @@ func (q PeekQuery) noEventError(entry located, unmatched []LineRange, childLines
 	reasons := make([]string, 0, len(unmatched))
 	for _, lines := range unmatched {
 		within := func(line int) bool { return lines.First <= line && line <= lines.Last }
-		reason := "not a decoded event; 'sessions search --raw' reads such lines"
+		var reason string
 		switch {
 		case slices.ContainsFunc(childLines, within):
 			reason = "child activity; add --subagents"
@@ -218,6 +220,10 @@ func (q PeekQuery) noEventError(entry located, unmatched []LineRange, childLines
 			reason = "a script's call; add --script-calls"
 		case lines.First > lastLine:
 			reason = fmt.Sprintf("past the end; the transcript ends at line %d", lastLine)
+		case lines.Last > lastLine:
+			reason = fmt.Sprintf("not a decoded event, and the transcript ends at line %d; %s", lastLine, rawSearchHint)
+		default:
+			reason = "not a decoded event; " + rawSearchHint
 		}
 		reasons = append(reasons, fmt.Sprintf("%s (%s)", lines, reason))
 	}
