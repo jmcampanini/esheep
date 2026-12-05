@@ -9,18 +9,26 @@ import (
 )
 
 // Default page limits apply when a search sets neither a limit nor all.
+// DefaultTextBytes caps each hit's text when a search asks for text.
 const (
-	DefaultHitLimit = 5
-	DefaultLimit    = 10
+	DefaultHitLimit  = 5
+	DefaultLimit     = 10
+	DefaultTextBytes = 24000
 )
 
 // Page selects the part of a search report that is returned. A zero Limit
 // returns every remaining session and a zero HitLimit every hit in each; a
-// zero After starts at the first session.
+// zero After starts at the first session. FromEnd keeps each session's last
+// HitLimit hits instead of its first. FullText asks for each returned hit's
+// recorded text, which SearchReport.ReadText supplies, cut at MaxTextBytes
+// bytes unless that is zero. MaxTextBytes is zero without FullText.
 type Page struct {
-	After    Cursor
-	HitLimit int
-	Limit    int
+	After        Cursor
+	FromEnd      bool
+	FullText     bool
+	HitLimit     int
+	Limit        int
+	MaxTextBytes int
 }
 
 // Cursor marks the last session of a page in the search order: sort time,
@@ -61,7 +69,8 @@ func (c Cursor) reached(s Session) bool {
 }
 
 // Paginate returns the page of r that p selects: the sessions after
-// p.After, up to p.Limit of them, each with its first p.HitLimit hits.
+// p.After, up to p.Limit of them, each with its first p.HitLimit hits, or
+// its last under p.FromEnd.
 // MatchedSessions, MatchedHits, and Sources keep describing the whole search.
 func (r SearchReport) Paginate(p Page) SearchReport {
 	start := 0
@@ -80,7 +89,11 @@ func (r SearchReport) Paginate(p Page) SearchReport {
 	page.Sessions = make([]Match, 0, end-start)
 	for _, match := range r.Sessions[start:end] {
 		if p.HitLimit > 0 && len(match.Hits) > p.HitLimit {
-			match.Hits = match.Hits[:p.HitLimit]
+			if p.FromEnd {
+				match.Hits = match.Hits[len(match.Hits)-p.HitLimit:]
+			} else {
+				match.Hits = match.Hits[:p.HitLimit]
+			}
 		}
 		match.OmittedHits = match.MatchedHits - len(match.Hits)
 		page.Sessions = append(page.Sessions, match)

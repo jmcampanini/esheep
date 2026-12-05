@@ -14,9 +14,24 @@ const helpColumns = 80
 
 func TestSearchHelpDocumentsClassificationAndRelationshipScope(t *testing.T) {
 	help := newSessionsSearchCommand(nil, commandOperations{}).Long
-	for _, field := range []string{`"kind"`, `"origin"`, `"call_id"`, `"parent_call_id"`, "multiple results", "never by adjacency", "relationship is unknown", "independently of each"} {
+	for _, field := range []string{`"kind"`, `"origin"`, `"call_id"`, `"parent_call_id"`, "multiple results", "never by adjacency", "relationship is unknown", "'esheep help origin'"} {
 		if !strings.Contains(help, field) {
 			t.Errorf("search help missing classification contract %q", field)
+		}
+	}
+}
+
+func TestOriginTopicDocumentsEveryConvention(t *testing.T) {
+	help := newOriginTopic().Long
+	for _, contract := range []string{
+		"The two are independent", "A recorded origin is never replaced", `"convention"`,
+		"t3-delegate, subagent", "Act as the <role> sub-agent for this task.",
+		"t3-agent-thread, agent", `[T3 Code: the agent in T3 thread "<id>" sent this message, not the`,
+		"t3-scheduled-task, automation", `[T3 Code: scheduled task "<id>" sent this prompt, not the user typing`,
+		"pi-subagent-task, subagent", "# Your task", "reported back to the caller as your result.",
+	} {
+		if !strings.Contains(help, contract) {
+			t.Errorf("origin topic missing %q", contract)
 		}
 	}
 }
@@ -82,11 +97,13 @@ func TestRootHelpSeparatesTopicsFromCommands(t *testing.T) {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
 	commands, topics, found := strings.Cut(help, "Help topics:\n")
-	if !found || !strings.Contains(commands, "Commands:\n") || !strings.Contains(topics, "  exit-codes ") {
+	if !found || !strings.Contains(commands, "Commands:\n") {
 		t.Fatalf("root help does not group commands and topics:\n%s", help)
 	}
-	if strings.Contains(commands, "  exit-codes ") {
-		t.Fatalf("exit-codes appears among commands:\n%s", commands)
+	for _, topic := range []string{"  exit-codes ", "  harnesses ", "  origin "} {
+		if !strings.Contains(topics, topic) || strings.Contains(commands, topic) {
+			t.Errorf("root help does not list%sonly among topics:\n%s", topic, help)
+		}
 	}
 }
 
@@ -96,7 +113,7 @@ func TestHelpCompletesCommandsAndTopics(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{name: "root", args: []string{""}, want: []string{"sessions", "exit-codes", "help"}},
+		{name: "root", args: []string{""}, want: []string{"sessions", "exit-codes", "harnesses", "origin", "help"}},
 		{name: "group", args: []string{"sessions", ""}, want: []string{"list", "peek", "search"}},
 		{name: "prefix", args: []string{"sessions", "se"}, want: []string{"search"}},
 		{name: "unknown", args: []string{"unknown", ""}},

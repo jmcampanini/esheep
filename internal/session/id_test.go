@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,13 +68,14 @@ func TestIDFilterPreservesMatchingSessions(t *testing.T) {
 	}
 
 	for _, test := range []struct {
-		diagnostics int
-		filter      Filter
-		name        string
-		want        []string
+		filter    Filter
+		name      string
+		subagents int
+		undated   int
+		want      []string
 	}{
-		{name: "across harnesses and archives", filter: Filter{IDs: []string{"Shared"}}, want: []string{"claude", "codex", "work", "pi"}},
-		{name: "union and repeated IDs", filter: Filter{IDs: []string{"Shared", "local_Shared", "Shared"}}, want: []string{"claude", "codex", "work", "pi", "cowork-a", "cowork-b"}},
+		{name: "across harnesses and archives", filter: Filter{IDs: []string{"Shared"}}, want: []string{"claude", "codex", "work", "pi"}, subagents: 1},
+		{name: "union and repeated IDs", filter: Filter{IDs: []string{"Shared", "local_Shared", "Shared"}}, want: []string{"claude", "codex", "work", "pi", "cowork-a", "cowork-b"}, subagents: 1},
 		{name: "case sensitive", filter: Filter{IDs: []string{"shared"}}},
 		{name: "no prefixes", filter: Filter{IDs: []string{"Shar"}}},
 		{name: "no substrings", filter: Filter{IDs: []string{"hared"}}},
@@ -88,8 +90,8 @@ func TestIDFilterPreservesMatchingSessions(t *testing.T) {
 		{name: "harness intersection", filter: Filter{Harnesses: []Harness{HarnessPi}, IDs: []string{"Shared"}}, want: []string{"pi"}},
 		{name: "archive intersection", filter: Filter{ArchiveState: ArchiveArchived, IDs: []string{"Shared"}}, want: []string{"work"}},
 		{name: "late project intersection", filter: Filter{IDs: []string{"Shared"}, Project: "LATE-PROJECT"}, want: []string{"codex", "work"}},
-		{name: "since intersection", filter: Filter{IDs: []string{"Shared"}, Since: modified.Add(time.Second)}, diagnostics: 3},
-		{name: "until intersection", filter: Filter{IDs: []string{"Shared"}, Until: started.Add(-time.Second)}, diagnostics: 3},
+		{name: "since intersection", filter: Filter{IDs: []string{"Shared"}, Since: modified.Add(time.Second)}, subagents: 1, undated: 3},
+		{name: "until intersection", filter: Filter{IDs: []string{"Shared"}, Until: started.Add(-time.Second)}, subagents: 1, undated: 3},
 		{name: "subagents on request", filter: Filter{IDs: []string{"Shared"}, IncludeSubagents: true}, want: []string{"claude", "child", "codex", "work", "pi"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -113,17 +115,22 @@ func TestIDFilterPreservesMatchingSessions(t *testing.T) {
 			list := List(context.Background(), roots, test.filter)
 			search := Search(context.Background(), roots, test.filter, query)
 
-			if !list.Complete || len(list.Diagnostics) != test.diagnostics || !reflect.DeepEqual(list.Sessions, wantSessions) {
-				t.Errorf("List = %+v, want sessions %+v with %d diagnostics", list, wantSessions, test.diagnostics)
+			if !list.Complete || !reflect.DeepEqual(list.Sessions, wantSessions) {
+				t.Errorf("List = %+v, want sessions %+v", list, wantSessions)
 			}
-			if !search.Complete || len(search.Diagnostics) != test.diagnostics || !reflect.DeepEqual(search.Sessions, wantHits) {
-				t.Errorf("Search = %+v, want matches %+v with %d diagnostics", search, wantHits, test.diagnostics)
+			if !search.Complete || !reflect.DeepEqual(search.Sessions, wantHits) {
+				t.Errorf("Search = %+v, want matches %+v", search, wantHits)
 			}
 			for _, diagnostics := range [][]Diagnostic{list.Diagnostics, search.Diagnostics} {
+				codes := make(map[string]int)
 				for _, diagnostic := range diagnostics {
-					if diagnostic.Code != codeUndatedEvents {
-						t.Errorf("diagnostic = %+v, want undated-events", diagnostic)
+					codes[diagnostic.Code]++
+					if diagnostic.Code == codeSubagentExcluded && diagnostic.Path != paths["child"] {
+						t.Errorf("diagnostic = %+v, want it to name the subagent transcript", diagnostic)
 					}
+				}
+				if len(diagnostics) != test.subagents+test.undated || codes[codeSubagentExcluded] != test.subagents || codes[codeUndatedEvents] != test.undated {
+					t.Errorf("diagnostics = %+v, want %d subagent-excluded and %d undated-events", diagnostics, test.subagents, test.undated)
 				}
 			}
 		})
@@ -183,6 +190,71 @@ func TestIDFilterReportsRequiredReadFailures(t *testing.T) {
 			}
 			if !test.complete && (len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != codeTranscriptRead) {
 				t.Errorf("diagnostics = %+v, want required transcript read failure", report.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestIDFilterDiagnosesMatchesLeftOutAsSubagents(t *testing.T) {
+	base := t.TempDir()
+	roots := Roots{Claude: filepath.Join(base, "claude"), CodexSessions: filepath.Join(base, "codex"), Pi: filepath.Join(base, "pi")}
+	paths := map[string]string{
+		"main":      filepath.Join(roots.Claude, "project", "main.jsonl"),
+		"delegated": filepath.Join(roots.Claude, "project", "delegated.jsonl"),
+		"agent-abc": filepath.Join(roots.Claude, "project", "main", "subagents", "agent-abc.jsonl"),
+		"labeled":   filepath.Join(roots.CodexSessions, "rollout.jsonl"),
+		"scout":     filepath.Join(roots.Pi, "project", "scout.jsonl"),
+	}
+	writeTranscript(t, paths["main"], time.Now(), claudeUserLine(t, "find the needle"))
+	writeTranscript(t, paths["delegated"], time.Now(), claudeUserLine(t, "Act as the review sub-agent for this task.\n\nFind the needle."))
+	writeTranscript(t, paths["agent-abc"], time.Now(), claudeUserLine(t, "find the needle"))
+	writeTranscript(t, paths["labeled"], time.Now(),
+		`{"type":"session_meta","payload":{"id":"labeled","cwd":"/work","thread_source":"subagent"}}`,
+		`{"type":"event_msg","payload":{"type":"user_message","message":"find the needle"}}`)
+	writeTranscript(t, paths["scout"], time.Now(),
+		`{"type":"session","id":"scout","timestamp":"2026-11-20T10:00:00Z","cwd":"/work"}`,
+		`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"find the needle"}]}}`)
+	if err := os.WriteFile(paths["scout"]+".meta", []byte(`{"agent":"scout"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	query := SearchQuery{Pattern: regexp.MustCompile("needle")}
+
+	for _, id := range []string{"delegated", "agent-abc", "labeled", "scout"} {
+		t.Run(id, func(t *testing.T) {
+			list := List(context.Background(), roots, Filter{IDs: []string{id}})
+			search := Search(context.Background(), roots, Filter{IDs: []string{id}}, query)
+			included := List(context.Background(), roots, Filter{IDs: []string{id}, IncludeSubagents: true})
+
+			if !list.Complete || len(list.Sessions) != 0 || !search.Complete || len(search.Sessions) != 0 {
+				t.Errorf("List = %+v, Search = %+v; want complete reports without the subagent session", list, search)
+			}
+			for _, diagnostics := range [][]Diagnostic{list.Diagnostics, search.Diagnostics} {
+				if len(diagnostics) != 1 || diagnostics[0].Code != "subagent-excluded" || diagnostics[0].Path != paths[id] ||
+					!strings.Contains(diagnostics[0].Message, strconv.Quote(id)) || !strings.Contains(diagnostics[0].Message, "--subagents") {
+					t.Errorf("diagnostics = %+v, want one subagent-excluded diagnostic naming %q, its transcript, and --subagents", diagnostics, id)
+				}
+			}
+			if len(included.Sessions) != 1 || included.Sessions[0].Path != paths[id] || len(included.Diagnostics) != 0 {
+				t.Errorf("List(subagents) = %+v with diagnostics %+v, want the session and no diagnostic", included.Sessions, included.Diagnostics)
+			}
+		})
+	}
+
+	for _, test := range []struct {
+		filter Filter
+		name   string
+		want   int
+	}{
+		{name: "a main session", filter: Filter{IDs: []string{"main"}}, want: 1},
+		{name: "no ID filter", filter: Filter{}, want: 1},
+		{name: "another filter excludes the subagent", filter: Filter{IDs: []string{"delegated"}, Project: "elsewhere"}},
+		{name: "an unknown ID", filter: Filter{IDs: []string{"missing"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			list := List(context.Background(), roots, test.filter)
+
+			if len(list.Sessions) != test.want || len(list.Diagnostics) != 0 {
+				t.Errorf("List = %+v with diagnostics %+v, want %d sessions and no diagnostic", list.Sessions, list.Diagnostics, test.want)
 			}
 		})
 	}

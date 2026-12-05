@@ -24,30 +24,35 @@ type RequestFilter struct {
 // RequestQuery is the unvalidated form of SearchQuery. Pattern is the user's
 // regular expression source before case folding is applied.
 type RequestQuery struct {
-	Errors  bool
-	Pattern string
-	Raw     bool
-	Role    string
-	Tool    string
+	Errors      bool
+	Pattern     string
+	Raw         bool
+	Role        string
+	ScriptCalls bool
+	Tool        string
 }
 
 // RequestPage is the unvalidated form of Page. A nil field was not given.
 type RequestPage struct {
 	All      bool
 	Cursor   *string
+	FromEnd  bool
+	FullText bool
 	HitLimit *int
 	Limit    *int
+	MaxBytes *int
 }
 
 // RequestPeek is the unvalidated form of PeekQuery, mirroring the command
 // flags. A nil MaxBytes was not given.
 type RequestPeek struct {
-	All       bool
-	Context   int
-	ID        string
-	Lines     []string
-	MaxBytes  *int
-	Subagents bool
+	All         bool
+	Context     int
+	ID          string
+	Lines       []string
+	MaxBytes    *int
+	ScriptCalls bool
+	Subagents   bool
 }
 
 // Resolve validates the request and converts it into the query Peek accepts,
@@ -63,13 +68,13 @@ func (r RequestPeek) Resolve() (PeekQuery, error) {
 		return PeekQuery{}, errors.New("--context must not be negative")
 	}
 	if r.All && r.MaxBytes != nil {
-		return PeekQuery{}, errors.New("--all cannot combine with --max-bytes")
+		return PeekQuery{}, errors.New("--all removes the size cap, so it cannot combine with --max-bytes; --line chooses the events either way")
 	}
 	if r.MaxBytes != nil && *r.MaxBytes < 1 {
 		return PeekQuery{}, errors.New("--max-bytes must be at least 1")
 	}
 
-	query := PeekQuery{Context: r.Context, ID: r.ID, IncludeSubagents: r.Subagents, MaxBytes: DefaultPeekBytes}
+	query := PeekQuery{Context: r.Context, ID: r.ID, IncludeSubagents: r.Subagents, MaxBytes: DefaultPeekBytes, ScriptCalls: r.ScriptCalls}
 	if r.All {
 		query.MaxBytes = 0
 	}
@@ -87,11 +92,20 @@ func (r RequestPeek) Resolve() (PeekQuery, error) {
 }
 
 // Resolve validates the page flags and converts them into the Page
-// SearchReport.Paginate accepts, applying the default limits unless All is
-// set.
+// SearchReport.Paginate accepts, applying the default limits and text cap
+// unless All is set.
 func (p RequestPage) Resolve() (Page, error) {
 	if p.All && (p.Limit != nil || p.HitLimit != nil) {
 		return Page{}, errors.New("--all cannot combine with --limit or --hit-limit")
+	}
+	if p.All && p.FromEnd {
+		return Page{}, errors.New("--all returns every hit, so it cannot combine with --from-end")
+	}
+	if p.All && p.MaxBytes != nil {
+		return Page{}, errors.New("--all returns each hit's whole text, so it cannot combine with --max-bytes")
+	}
+	if p.MaxBytes != nil && !p.FullText {
+		return Page{}, errors.New("--max-bytes caps the text --full-text returns, so it requires --full-text")
 	}
 	if p.Limit != nil && *p.Limit < 1 {
 		return Page{}, errors.New("--limit must be at least 1")
@@ -99,10 +113,18 @@ func (p RequestPage) Resolve() (Page, error) {
 	if p.HitLimit != nil && *p.HitLimit < 1 {
 		return Page{}, errors.New("--hit-limit must be at least 1")
 	}
+	if p.MaxBytes != nil && *p.MaxBytes < 1 {
+		return Page{}, errors.New("--max-bytes must be at least 1")
+	}
 
-	page := Page{HitLimit: DefaultHitLimit, Limit: DefaultLimit}
+	page := Page{FromEnd: p.FromEnd, FullText: p.FullText, HitLimit: DefaultHitLimit, Limit: DefaultLimit}
 	if p.All {
-		page = Page{}
+		page = Page{FullText: p.FullText}
+	} else if p.FullText {
+		page.MaxTextBytes = DefaultTextBytes
+	}
+	if p.MaxBytes != nil {
+		page.MaxTextBytes = *p.MaxBytes
 	}
 	if p.Limit != nil {
 		page.Limit = *p.Limit
@@ -171,7 +193,7 @@ func (f RequestFilter) Resolve() (Filter, error) {
 }
 
 func (q RequestQuery) resolve() (SearchQuery, error) {
-	query := SearchQuery{ErrorsOnly: q.Errors, Raw: q.Raw, Tool: q.Tool}
+	query := SearchQuery{ErrorsOnly: q.Errors, Raw: q.Raw, ScriptCalls: q.ScriptCalls, Tool: q.Tool}
 	if q.Role != "" {
 		role, err := ParseRole(q.Role)
 		if err != nil {
@@ -190,14 +212,14 @@ func (q RequestQuery) resolve() (SearchQuery, error) {
 	if query.Pattern == nil && query.Tool == "" && !query.ErrorsOnly {
 		return SearchQuery{}, errors.New("search requires a pattern, --tool, or --errors")
 	}
-	if query.Raw && (query.Role != "" || query.Tool != "" || query.ErrorsOnly) {
-		return SearchQuery{}, errors.New("--raw cannot combine with --role, --tool, or --errors")
+	if query.Raw && (query.Role != "" || query.Tool != "" || query.ErrorsOnly || query.ScriptCalls) {
+		return SearchQuery{}, errors.New("--raw cannot combine with --role, --tool, --errors, or --script-calls")
 	}
 	if query.Raw && query.Pattern == nil {
 		return SearchQuery{}, errors.New("--raw requires a pattern")
 	}
 	if query.Role != "" && query.Role != RoleTool && (query.Tool != "" || query.ErrorsOnly) {
-		return SearchQuery{}, errors.New("--role user or assistant cannot combine with --tool or --errors")
+		return SearchQuery{}, fmt.Errorf("--tool and --errors select tool calls and results, whose role is tool; drop --role %s or pass --role tool", query.Role)
 	}
 	return query, nil
 }

@@ -73,8 +73,9 @@ func TestRequestResolveRejectsInvalidRequests(t *testing.T) {
 		{name: "unknown role", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Role: "system"}, want: "unknown role"},
 		{name: "bad pattern", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "(unclosed"}, want: "invalid pattern"},
 		{name: "raw with structural filter", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Raw: true, Tool: "Bash"}, want: "--raw cannot combine"},
+		{name: "raw with script calls", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Raw: true, ScriptCalls: true}, want: "--raw cannot combine with --role, --tool, --errors, or --script-calls"},
 		{name: "raw without pattern", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Raw: true, Errors: true}, want: "--raw cannot combine"},
-		{name: "non-tool role with tool filter", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Role: "user", Tool: "Bash"}, want: "--role user or assistant cannot combine"},
+		{name: "non-tool role with tool filter", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Role: "user", Tool: "Bash"}, want: "whose role is tool; drop --role user or pass --role tool"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -96,12 +97,12 @@ func TestRequestPeekResolve(t *testing.T) {
 	maxBytes := 900
 	base := RequestPeek{ID: "abc", Lines: []string{"4", "9-12"}}
 
-	query, err := RequestPeek{Context: 2, ID: "abc", Lines: base.Lines, MaxBytes: &maxBytes, Subagents: true}.Resolve()
+	query, err := RequestPeek{Context: 2, ID: "abc", Lines: base.Lines, MaxBytes: &maxBytes, ScriptCalls: true, Subagents: true}.Resolve()
 
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
-	if query.Context != 2 || !query.IncludeSubagents || query.ID != "abc" || query.MaxBytes != 900 || len(query.Lines) != 2 || query.Lines[0] != (LineRange{4, 4}) || query.Lines[1] != (LineRange{9, 12}) {
+	if query.Context != 2 || !query.IncludeSubagents || !query.ScriptCalls || query.ID != "abc" || query.MaxBytes != 900 || len(query.Lines) != 2 || query.Lines[0] != (LineRange{4, 4}) || query.Lines[1] != (LineRange{9, 12}) {
 		t.Errorf("query = %+v", query)
 	}
 	if capped, err := base.Resolve(); err != nil || capped.MaxBytes != DefaultPeekBytes {
@@ -120,7 +121,7 @@ func TestRequestPeekResolve(t *testing.T) {
 		{name: "no ID", request: RequestPeek{Lines: []string{"4"}}, want: "peek requires --id"},
 		{name: "no lines", request: RequestPeek{ID: "abc"}, want: "peek requires --line"},
 		{name: "negative context", request: RequestPeek{Context: -1, ID: "abc", Lines: []string{"4"}}, want: "--context must not be negative"},
-		{name: "all with a cap", request: RequestPeek{All: true, ID: "abc", Lines: []string{"4"}, MaxBytes: &maxBytes}, want: "--all cannot combine with --max-bytes"},
+		{name: "all with a cap", request: RequestPeek{All: true, ID: "abc", Lines: []string{"4"}, MaxBytes: &maxBytes}, want: "--all removes the size cap, so it cannot combine with --max-bytes"},
 		{name: "zero cap", request: RequestPeek{ID: "abc", Lines: []string{"4"}, MaxBytes: &zero}, want: "--max-bytes must be at least 1"},
 		{name: "descending range", request: RequestPeek{ID: "abc", Lines: []string{"9-4"}}, want: `--line: session: line "9-4"`},
 	} {

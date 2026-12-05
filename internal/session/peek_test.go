@@ -138,16 +138,16 @@ func TestPeekFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
 		name  string
 		want  string
 	}{
-		{name: "undecoded line", lines: []LineRange{{2, 2}}, want: "line 2;"},
-		{name: "unparseable line", lines: []LineRange{{3, 3}}, want: "line 3;"},
-		{name: "past the end", lines: []LineRange{{4, 9}}, want: "line 4-9;"},
-		{name: "one of several", lines: []LineRange{{1, 1}, {2, 3}, {7, 7}}, want: "line 2-3, 7;"},
+		{name: "undecoded line", lines: []LineRange{{2, 2}}, want: "on line 2 (not a decoded event; 'sessions search --raw' reads such lines)"},
+		{name: "unparseable line", lines: []LineRange{{3, 3}}, want: "on line 3 (not a decoded event; 'sessions search --raw' reads such lines)"},
+		{name: "past the end", lines: []LineRange{{4, 9}}, want: "on line 4-9 (past the end; the transcript ends at line 3)"},
+		{name: "one of several", lines: []LineRange{{1, 1}, {2, 3}, {7, 7}}, want: "on line 2-3 (not a decoded event; 'sessions search --raw' reads such lines), 7 (past the end; the transcript ends at line 3)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			report, err := Peek(context.Background(), Roots{Claude: root}, PeekQuery{Context: 2, ID: "session", Lines: test.lines})
 
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("Peek() error = %v, want containing %q", err, test.want)
+			if err == nil || !strings.HasSuffix(err.Error(), test.want) {
+				t.Fatalf("Peek() error = %v, want ending %q", err, test.want)
 			}
 			if len(report.Events) != 0 {
 				t.Errorf("events = %+v, want none beside a failure", report.Events)
@@ -192,8 +192,11 @@ func TestPeekRejectsIDsThatDoNotNameOneSession(t *testing.T) {
 	writeTranscript(t, second, time.Now(), `{"type":"user","message":{"content":"copied"}}`)
 
 	absent, err := Peek(context.Background(), roots, PeekQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}})
-	if err == nil || !strings.Contains(err.Error(), `no session has ID "11111111-aaaa"`) || len(absent.Events) != 0 {
-		t.Errorf("Peek(ID prefix) = %d events, error %v; want a no-session failure", len(absent.Events), err)
+	if err == nil || !strings.Contains(err.Error(), `no session has ID "11111111-aaaa"`) || !strings.Contains(err.Error(), "--script-calls") || len(absent.Events) != 0 {
+		t.Errorf("Peek(ID prefix) = %d events, error %v; want a no-session failure that names --script-calls", len(absent.Events), err)
+	}
+	if _, err := Peek(context.Background(), roots, PeekQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}, ScriptCalls: true}); err == nil || !strings.Contains(err.Error(), `no session has ID "11111111-aaaa"`) || strings.Contains(err.Error(), "--script-calls") {
+		t.Errorf("Peek(ID prefix, script calls) error = %v; want a no-session failure that leaves out the flag already passed", err)
 	}
 
 	shared, err := Peek(context.Background(), roots, PeekQuery{ID: "11111111-aaaa-bbbb-cccc-222222222222", Lines: []LineRange{{1, 1}}})
@@ -247,8 +250,8 @@ func TestPeekCountsButWithholdsCoworkChildActivity(t *testing.T) {
 		t.Errorf("primary positions = %v of %d, want 1, 2, 5 of 5", got, primary.TotalEvents)
 	}
 
-	if _, err := Peek(context.Background(), roots, PeekQuery{ID: "local_main", Lines: []LineRange{{3, 3}}}); err == nil || !strings.Contains(err.Error(), "--subagents") {
-		t.Errorf("Peek(child line) error = %v, want a failure naming --subagents", err)
+	if _, err := Peek(context.Background(), roots, PeekQuery{ID: "local_main", Lines: []LineRange{{3, 3}}}); err == nil || !strings.HasSuffix(err.Error(), "on line 3 (child activity; add --subagents)") {
+		t.Errorf("Peek(child line) error = %v, want a failure naming only --subagents", err)
 	}
 
 	children, err := Peek(context.Background(), roots, PeekQuery{ID: "scope/group/local_main", IncludeSubagents: true, Lines: []LineRange{{3, 4}}})

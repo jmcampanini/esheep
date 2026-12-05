@@ -15,6 +15,7 @@ func newSessionsPeekCommand(load configLoader, operations commandOperations) *co
 	var jsonOutput bool
 	var lines []string
 	var maxBytes int
+	var scriptCalls bool
 	var subagents bool
 	command := &cobra.Command{
 		Use:   "peek --id <id> --line <lines>",
@@ -38,10 +39,11 @@ several. --context adds that many events before and after the events of each
 is returned once.
 
 Every --line value must return at least one event. Otherwise peek fails
-with exit 1 and prints no events: the line is past the end of the
-transcript, is not a decoded event, cannot be parsed, or holds child
-activity that needs --subagents. 'sessions search --raw' reads lines that
-are not decoded events.
+with exit 1, prints no events, and says why each such value returned none.
+Its lines are past the end of the transcript, hold child activity that needs
+--subagents, hold a script's call that needs --script-calls, or are not
+decoded events, which includes lines that cannot be parsed.
+'sessions search --raw' reads lines that are not decoded events.
 
 A peek returns at most --max-bytes bytes of events (default 24000),
 counting each returned event as its compact JSON encoding. The indented
@@ -79,6 +81,11 @@ file, peek does not tell the branches apart.
 --subagents returns Cowork child activity recorded inside the primary
 audit. Without it those events are counted but not returned.
 
+--script-calls returns the commands and MCP calls a Codex or ChatGPT Work
+script ran without failing, which 'esheep sessions search --help' describes.
+Without it they are not events: they are neither counted nor returned, and
+positions number the remaining events.
+
 Session roots are read as 'sessions list' reads them, with the same
 diagnostics. A missing root is skipped. When a root or a transcript that
 could carry the ID cannot be read, the ID may also name a transcript peek
@@ -108,7 +115,8 @@ recorded content has blocks without text, listing each such block type once
 as the harness names it, for example image. Each event also contains "kind",
 "role", "origin", "tool", "timestamp", "error", "call_id", and
 "parent_call_id" exactly as a search hit does;
-'esheep sessions search --help' defines them.
+'esheep sessions search --help' defines them, and 'esheep help origin'
+defines origins.
 
 Text output prints the session, the count of events shown, then each event
 as a line starting with a colon and its line number, followed by its text
@@ -121,7 +129,7 @@ the selected events the cap left out and the line to resume at.`,
   esheep sessions peek --id SESSION_ID --line 120 --all > event.txt`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
-			request := session.RequestPeek{All: all, Context: contextEvents, ID: id, Lines: lines, Subagents: subagents}
+			request := session.RequestPeek{All: all, Context: contextEvents, ID: id, Lines: lines, ScriptCalls: scriptCalls, Subagents: subagents}
 			if command.Flags().Changed("max-bytes") {
 				request.MaxBytes = &maxBytes
 			}
@@ -160,6 +168,7 @@ the selected events the cap left out and the line to resume at.`,
 	command.Flags().BoolVar(&jsonOutput, "json", false, "emit one JSON document")
 	command.Flags().StringSliceVar(&lines, "line", nil, "read the events on transcript lines (12) or line ranges (12-20); repeatable or comma-separated")
 	command.Flags().IntVar(&maxBytes, "max-bytes", session.DefaultPeekBytes, "return at most this many bytes of events")
+	command.Flags().BoolVar(&scriptCalls, "script-calls", false, "return the commands and MCP calls a Codex script ran without failing")
 	command.Flags().BoolVar(&subagents, "subagents", false, "return embedded child activity")
 	return command
 }

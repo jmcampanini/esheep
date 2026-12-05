@@ -1,19 +1,92 @@
 package session
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
 // codexAdapter reads Codex and ChatGPT Work rollouts: JSONL files, plain or
 // Zstandard-compressed, whose first line is a session_meta header. Subagents
-// are identified by the header's source marker. The grammar records tool
-// failure in two places: the status of an item_completed command or MCP call
-// in paginated history, and the Ok/Err union on mcp_tool_call_end results in
-// legacy history. Script results carry no failure flag.
-type codexAdapter struct{}
+// are identified by the header's source marker or thread_source label. The
+// grammar records tool failure in two places: the status of an item_completed
+// command or MCP call in paginated history, and the Ok/Err union on
+// mcp_tool_call_end results in legacy history. Script results carry no
+// failure flag. Titles are not in a rollout; titles holds them. scriptCalls
+// also yields the commands and MCP calls a script ran without failing, which
+// usually repeat output the script's own result carries.
+type codexAdapter struct {
+	scriptCalls bool
+	titles      *codexTitles
+}
+
+// codexTitleIndex is the file under a Codex home that records thread names.
+const codexTitleIndex = "session_index.jsonl"
+
+// codexTitles holds the thread names Codex appends to its title index, one
+// line per naming. The last line for an ID is that session's current title.
+// A nil codexTitles has no titles.
+type codexTitles struct {
+	byID map[string]string
+	once sync.Once
+	path string
+}
+
+// load reads the index once, however many roots share it. A missing index
+// leaves every session untitled; an unreadable one is diagnosed.
+func (t *codexTitles) load() []Diagnostic {
+	if t == nil {
+		return nil
+	}
+	var diagnostics []Diagnostic
+	t.once.Do(func() {
+		t.byID = make(map[string]string)
+		info, err := os.Stat(t.path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		var data []byte
+		if err == nil && !info.Mode().IsRegular() {
+			err = fmt.Errorf("title index %q is not a regular file", t.path)
+		}
+		if err == nil {
+			data, err = os.ReadFile(t.path)
+		}
+		if err != nil {
+			diagnostics = []Diagnostic{{Code: codeMetadataRead, Message: err.Error(), Path: t.path}}
+			return
+		}
+		for line := range bytes.SplitSeq(data, []byte("\n")) {
+			var entry struct {
+				ID         string  `json:"id"`
+				ThreadName *string `json:"thread_name"`
+			}
+			if json.Unmarshal(line, &entry) == nil && entry.ID != "" && entry.ThreadName != nil {
+				t.byID[entry.ID] = *entry.ThreadName
+			}
+		}
+	})
+	return diagnostics
+}
+
+func (t *codexTitles) title(id string) string {
+	if t == nil {
+		return ""
+	}
+	return t.byID[id]
+}
+
+func (a codexAdapter) withScriptCalls() adapter {
+	a.scriptCalls = true
+	return a
+}
 
 type codexEnvelope struct {
 	Payload   json.RawMessage `json:"payload"`
@@ -21,11 +94,12 @@ type codexEnvelope struct {
 	Type      string          `json:"type"`
 }
 
-func (codexAdapter) discover(root string, _ bool) ([]transcript, []Diagnostic) {
-	return walkJSONLTranscripts(root, walkRules{zstd: true})
+func (a codexAdapter) discover(root string, _ bool) ([]transcript, []Diagnostic) {
+	transcripts, diagnostics := walkJSONLTranscripts(root, walkRules{zstd: true})
+	return transcripts, append(diagnostics, a.titles.load()...)
 }
 
-func (codexAdapter) meta(t transcript, ids idFilter) describedSession {
+func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	entry := Session{
 		Harness:    HarnessCodex,
 		ID:         codexFallbackID(t.path),
@@ -36,7 +110,7 @@ func (codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	}
 	eligible := true
 	var cwd string
-	decoder := codexDecoder{toolNames: make(map[string]string)}
+	decoder := codexDecoder{scriptCalls: a.scriptCalls, toolNames: make(map[string]string)}
 	err := forEachLine(t.path, func(line int, data []byte) bool {
 		var envelope codexEnvelope
 		if json.Unmarshal(data, &envelope) != nil {
@@ -81,7 +155,7 @@ func (codexAdapter) meta(t transcript, ids idFilter) describedSession {
 			entry.Harness = HarnessChatGPTWork
 			eligible = false
 		}
-		entry.Subagent = entry.Subagent || codexSubagentSource(payload.Source)
+		entry.Subagent = entry.Subagent || payload.subagent()
 		entry.Origin = payload.sessionOrigin(entry.Subagent)
 		if entry.StartedAt.IsZero() {
 			entry.StartedAt = parseTimestamp(payload.Timestamp)
@@ -91,16 +165,8 @@ func (codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	if len(entry.Projects) == 0 {
 		entry.Projects = projectPaths(cwd)
 	}
+	entry.Title = a.titles.title(entry.ID)
 	return describedSession{eligible: eligible && ids.matches(entry.ID), err: err, session: entry}
-}
-
-func codexSubagentSource(raw json.RawMessage) bool {
-	var source map[string]json.RawMessage
-	if json.Unmarshal(raw, &source) != nil {
-		return false
-	}
-	_, found := source["subagent"]
-	return found
 }
 
 // codexFallbackID derives the session UUID from a rollout filename
@@ -115,9 +181,9 @@ func codexFallbackID(path string) string {
 	return stem
 }
 
-func (codexAdapter) scan(path string, visit func(event) bool) (int, error) {
+func (a codexAdapter) scan(path string, visit func(event) bool) (int, error) {
 	malformed := 0
-	decoder := codexDecoder{toolNames: make(map[string]string)}
+	decoder := codexDecoder{scriptCalls: a.scriptCalls, toolNames: make(map[string]string)}
 	err := forEachLine(path, func(line int, data []byte) bool {
 		var envelope codexEnvelope
 		if json.Unmarshal(data, &envelope) != nil {
@@ -133,6 +199,7 @@ func (codexAdapter) scan(path string, visit func(event) bool) (int, error) {
 // codexDecoder shares event interpretation between inventory eligibility and search.
 type codexDecoder struct {
 	provenanceUserMessages bool
+	scriptCalls            bool
 	toolNames              map[string]string
 }
 
@@ -144,7 +211,7 @@ func (d *codexDecoder) decode(envelope codexEnvelope, base event, visit func(eve
 		d.provenanceUserMessages = provenance || d.provenanceUserMessages
 		return more
 	case "event_msg":
-		return codexEventMessage(envelope.Payload, base, d.provenanceUserMessages, visit)
+		return codexEventMessage(envelope.Payload, base, d.provenanceUserMessages, d.scriptCalls, visit)
 	}
 	return true
 }
@@ -218,13 +285,14 @@ func codexResponseEvents(raw json.RawMessage, base event, toolNames map[string]s
 	return false, true
 }
 
-// codexEventMessage emits legacy user messages and the tool failures the
-// grammar records: failed item_completed commands and MCP calls, and the
-// Ok/Err union on mcp_tool_call_end results.
-func codexEventMessage(raw json.RawMessage, base event, provenanceUserMessages bool, visit func(event) bool) bool {
+// codexEventMessage emits legacy user messages, the commands and MCP calls
+// of item_completed records, and mcp_tool_call_end results with their Ok/Err
+// union.
+func codexEventMessage(raw json.RawMessage, base event, provenanceUserMessages, scriptCalls bool, visit func(event) bool) bool {
 	var payload struct {
-		CallID     string `json:"call_id"`
-		Invocation struct {
+		CallID        string `json:"call_id"`
+		CompletedAtMS int64  `json:"completed_at_ms"`
+		Invocation    struct {
 			Tool string `json:"tool"`
 		} `json:"invocation"`
 		Item        codexItem       `json:"item"`
@@ -243,7 +311,7 @@ func codexEventMessage(raw json.RawMessage, base event, provenanceUserMessages b
 			return visit(base)
 		}
 	case "item_completed":
-		return codexFailedItemEvents(payload.Item, payload.StartedAtMS, base, visit)
+		return codexItemEvents(payload.Item, payload.StartedAtMS, payload.CompletedAtMS, scriptCalls, base, visit)
 	case "mcp_tool_call_end":
 		var result map[string]json.RawMessage
 		if json.Unmarshal(payload.Result, &result) != nil {
@@ -274,12 +342,15 @@ type codexItem struct {
 	Type   string `json:"type"`
 }
 
-// codexFailedItemEvents emits the call and the failed result of a command or
-// MCP call whose recorded status is failed. Other items repeat output the
-// script result already carries and record no failure, so they emit nothing.
-// The item names no script call, so its own id links the two events.
-func codexFailedItemEvents(item codexItem, startedAtMS int64, base event, visit func(event) bool) bool {
-	if item.Status != "failed" {
+// codexItemEvents emits the call and the result of a command or MCP call a
+// script ran. One that did not fail usually repeats output the script result
+// already carries, so it emits nothing unless scriptCalls is set. The item
+// names no script call, so its own id links the two events. The call is
+// timed at the recorded start and the result at the recorded completion,
+// each falling back to the record's own timestamp.
+func codexItemEvents(item codexItem, startedAtMS, completedAtMS int64, scriptCalls bool, base event, visit func(event) bool) bool {
+	failed := item.Status == "failed"
+	if !failed && !scriptCalls {
 		return true
 	}
 	call, result := base, base
@@ -305,8 +376,11 @@ func codexFailedItemEvents(item codexItem, startedAtMS int64, base event, visit 
 		return false
 	}
 
+	if completedAtMS > 0 {
+		result.timestamp = time.UnixMilli(completedAtMS).UTC()
+	}
 	result.callID, result.kind, result.origin = item.ID, KindToolResult, EventOrigin{Kind: EventOriginTool}
-	result.role, result.tool, result.failed = RoleTool, item.Tool, true
+	result.role, result.tool, result.failed = RoleTool, item.Tool, failed
 	return visit(result)
 }
 
@@ -314,6 +388,17 @@ type codexOriginMetadata struct {
 	Originator   json.RawMessage `json:"originator"`
 	Source       json.RawMessage `json:"source"`
 	ThreadSource json.RawMessage `json:"thread_source"`
+}
+
+// subagent reports either recorded subagent marker: a source object with a
+// subagent member, or the thread_source label.
+func (m codexOriginMetadata) subagent() bool {
+	var source map[string]json.RawMessage
+	_ = json.Unmarshal(m.Source, &source)
+	_, marked := source["subagent"]
+	var threadSource string
+	_ = json.Unmarshal(m.ThreadSource, &threadSource)
+	return marked || threadSource == "subagent"
 }
 
 func (m codexOriginMetadata) sessionOrigin(subagent bool) Origin {

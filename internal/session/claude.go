@@ -2,15 +2,17 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // claudeAdapter reads Claude Code transcripts: one JSONL file per session
-// under a per-project directory, with subagent transcripts in nested
-// "subagents" directories. The grammar has no header line; session metadata
+// under a per-project directory, with subagent transcripts anywhere beneath
+// a "subagents" directory. The grammar has no header line; session metadata
 // repeats on conversational records, and one assistant API response spans
 // several lines (one per content block).
 type claudeAdapter struct{}
@@ -18,7 +20,7 @@ type claudeAdapter struct{}
 func (claudeAdapter) discover(root string, includeSubagents bool) ([]transcript, []Diagnostic) {
 	return walkJSONLTranscripts(root, walkRules{
 		isSubagent: func(path string) bool {
-			return filepath.Base(filepath.Dir(path)) == "subagents"
+			return slices.Contains(strings.Split(filepath.Dir(path), string(filepath.Separator)), "subagents")
 		},
 		skipDir: func(_ string, entry fs.DirEntry) bool {
 			return !includeSubagents && entry.Name() == "subagents"
@@ -28,8 +30,13 @@ func (claudeAdapter) discover(root string, includeSubagents bool) ([]transcript,
 
 // claudeMetaLimit bounds the metadata prescan. Bookkeeping records cluster at
 // the top of a transcript; the first conversational record carries cwd and
-// timestamp, and ai-title usually lands early.
+// timestamp, and a first title usually lands early.
 const claudeMetaLimit = 512
+
+// claudeTitleTail bounds the read for a session's current title. The harness
+// writes the custom-title record again as a session grows, so the latest copy
+// sits near the end of the file.
+const claudeTitleTail = 64 * 1024
 
 func (claudeAdapter) meta(t transcript, ids idFilter) describedSession {
 	entry := Session{
@@ -44,11 +51,13 @@ func (claudeAdapter) meta(t transcript, ids idFilter) describedSession {
 		return describedSession{session: entry}
 	}
 
+	var aiTitle string
 	err := forEachLine(t.path, func(line int, data []byte) bool {
 		var record struct {
-			AiTitle   string `json:"aiTitle"`
-			Cwd       string `json:"cwd"`
-			Timestamp string `json:"timestamp"`
+			AiTitle     string `json:"aiTitle"`
+			CustomTitle string `json:"customTitle"`
+			Cwd         string `json:"cwd"`
+			Timestamp   string `json:"timestamp"`
 		}
 		if json.Unmarshal(data, &record) != nil {
 			return line < claudeMetaLimit
@@ -60,11 +69,38 @@ func (claudeAdapter) meta(t transcript, ids idFilter) describedSession {
 			entry.StartedAt = parseTimestamp(record.Timestamp)
 		}
 		if entry.Title == "" {
-			entry.Title = record.AiTitle
+			entry.Title = record.CustomTitle
+		}
+		if aiTitle == "" {
+			aiTitle = record.AiTitle
 		}
 		return line < claudeMetaLimit && (len(entry.Projects) == 0 || entry.StartedAt.IsZero() || entry.Title == "")
 	})
+	if err != nil {
+		return describedSession{eligible: true, err: err, session: entry}
+	}
+	latest, err := claudeLatestTitle(t.path)
+	entry.Title = cmp.Or(latest, entry.Title, aiTitle)
 	return describedSession{eligible: true, err: err, session: entry}
+}
+
+// claudeLatestTitle returns the last custom title recorded in the tail of a
+// transcript, or "" when the tail holds none.
+func claudeLatestTitle(path string) (string, error) {
+	tail, err := readTail(path, claudeTitleTail)
+	if err != nil {
+		return "", err
+	}
+	lines := bytes.Split(tail, []byte("\n"))
+	for _, line := range slices.Backward(lines) {
+		var record struct {
+			CustomTitle string `json:"customTitle"`
+		}
+		if bytes.Contains(line, []byte(`"customTitle"`)) && json.Unmarshal(line, &record) == nil && record.CustomTitle != "" {
+			return record.CustomTitle, nil
+		}
+	}
+	return "", nil
 }
 
 func (claudeAdapter) scan(path string, visit func(event) bool) (int, error) {
