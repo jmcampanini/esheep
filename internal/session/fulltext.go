@@ -63,13 +63,10 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 		byPosition[hits[index].position] = &hits[index]
 	}
 
-	found, changed := 0, false
-	// replace puts this read's match in place of the hit at position, and
-	// reports whether to keep reading.
+	found := 0
 	replace := func(position int, again Hit, matched bool, text string) bool {
 		hit := byPosition[position]
 		if !matched || again.Line != hit.Line {
-			changed = true
 			return false
 		}
 		again.position = position
@@ -98,11 +95,11 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 			return replace(position, again, matched, e.text)
 		})
 	}
-	if err == nil && (changed || found < len(hits)) {
-		err = errTranscriptChanged
-	}
 	if err != nil {
 		return nil, err
+	}
+	if found < len(hits) {
+		return nil, errTranscriptChanged
 	}
 	return hits, nil
 }

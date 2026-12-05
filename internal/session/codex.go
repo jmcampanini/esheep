@@ -47,33 +47,43 @@ func (t *codexTitles) load() []Diagnostic {
 	}
 	var diagnostics []Diagnostic
 	t.once.Do(func() {
-		t.byID = make(map[string]string)
-		info, err := os.Stat(t.path)
-		if errors.Is(err, fs.ErrNotExist) {
-			return
-		}
-		var data []byte
-		if err == nil && !info.Mode().IsRegular() {
-			err = fmt.Errorf("title index %q is not a regular file", t.path)
-		}
-		if err == nil {
-			data, err = os.ReadFile(t.path)
-		}
+		var err error
+		t.byID, err = readCodexTitles(t.path)
 		if err != nil {
 			diagnostics = []Diagnostic{{Code: codeMetadataRead, Message: err.Error(), Path: t.path}}
-			return
-		}
-		for line := range bytes.SplitSeq(data, []byte("\n")) {
-			var entry struct {
-				ID         string  `json:"id"`
-				ThreadName *string `json:"thread_name"`
-			}
-			if json.Unmarshal(line, &entry) == nil && entry.ID != "" && entry.ThreadName != nil {
-				t.byID[entry.ID] = *entry.ThreadName
-			}
 		}
 	})
 	return diagnostics
+}
+
+// readCodexTitles returns the current thread name of each ID in the title
+// index at path. A missing index names none.
+func readCodexTitles(path string) (map[string]string, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("title index %q is not a regular file", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	titles := make(map[string]string)
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		var entry struct {
+			ID         string  `json:"id"`
+			ThreadName *string `json:"thread_name"`
+		}
+		if json.Unmarshal(line, &entry) == nil && entry.ID != "" && entry.ThreadName != nil {
+			titles[entry.ID] = *entry.ThreadName
+		}
+	}
+	return titles, nil
 }
 
 func (t *codexTitles) title(id string) string {
