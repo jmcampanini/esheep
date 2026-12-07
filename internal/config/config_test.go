@@ -42,17 +42,14 @@ func TestDiscoveredConfigFallsBackToHomeConfigDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct {
-		name       string
-		configHome string
+		name string
 	}{
 		{name: "unset"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			env := testEnv(home, test.configHome)
-			if test.configHome == "" {
-				delete(env, "XDG_CONFIG_HOME")
-			}
+			env := testEnv(home, "")
+			delete(env, "XDG_CONFIG_HOME")
 
 			result, err := Load(LoadOptions{Env: env})
 			if err != nil {
