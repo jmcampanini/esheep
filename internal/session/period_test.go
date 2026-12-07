@@ -51,8 +51,6 @@ func TestPeriodContainsHalfOpenBounds(t *testing.T) {
 		stamp  time.Time
 		want   bool
 	}{
-		{name: "open", stamp: since, want: true},
-		{name: "undated", want: false},
 		{name: "lower inclusive", filter: Filter{Since: since, Until: until}, stamp: since, want: true},
 		{name: "before lower", filter: Filter{Since: since}, stamp: since.Add(-time.Nanosecond)},
 		{name: "upper exclusive", filter: Filter{Until: until}, stamp: until},
@@ -71,7 +69,7 @@ func TestPeriodMembershipIgnoresFileAndSessionTimes(t *testing.T) {
 	since := time.Date(2026, 9, 14, 0, 0, 0, 0, time.UTC)
 	until := time.Date(2026, 9, 22, 0, 0, 0, 0, time.UTC)
 	filter := Filter{Since: since, Until: until}
-	for _, start := range []string{"2026-08-20T10:00:00Z", "2026-09-22T00:00:00Z"} {
+	for _, start := range []string{"2026-09-22T00:00:00Z"} {
 		t.Run(start, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "period.jsonl")

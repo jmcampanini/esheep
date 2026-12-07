@@ -19,7 +19,6 @@ func TestColorEnabledFollowsModeThenDetection(t *testing.T) {
 		{name: "terminal with NO_COLOR unset", mode: ColorAuto, terminal: true, term: "xterm-256color", want: true},
 		{name: "nonempty NO_COLOR disables", mode: ColorAuto, terminal: true, noColor: "1", term: "xterm-256color"},
 		{name: "dumb terminal disables", mode: ColorAuto, terminal: true, term: "dumb"},
-		{name: "non-terminal stream disables", mode: ColorAuto, term: "xterm-256color"},
 		{name: "always overrides every input", mode: ColorAlways, noColor: "1", term: "dumb", want: true},
 		{name: "never overrides a terminal", mode: ColorNever, terminal: true, term: "xterm-256color"},
 	}

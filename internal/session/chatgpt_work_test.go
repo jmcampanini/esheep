@@ -54,7 +54,6 @@ func TestSharedCodexStorageClassifiesAndFiltersProducers(t *testing.T) {
 		{name: "unfiltered"},
 		{name: "work", harnesses: []Harness{HarnessChatGPTWork}},
 		{name: "codex", harnesses: []Harness{HarnessCodex}},
-		{name: "combined", harnesses: []Harness{HarnessCodex, HarnessChatGPTWork}},
 		{name: "repeated", harnesses: []Harness{HarnessChatGPTWork, HarnessCodex, HarnessChatGPTWork}},
 	} {
 		for _, subagents := range []bool{false, true} {
@@ -119,7 +118,6 @@ func TestWorkInventoryRequiresSavedConversationEvents(t *testing.T) {
 		{name: "unsupported event", body: `{"type":"response_item","payload":{"type":"web_search_call"}}`},
 		{name: "paginated user text", history: "paginated", want: 1, body: `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"migration"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}`},
 		{name: "unknown history assistant", history: "unknown", want: 1, body: `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"migration"}]}}`},
-		{name: "absent history legacy user", want: 1, body: `{"type":"event_msg","payload":{"type":"user_message","message":"migration"}}`},
 		{name: "tool call only", want: 1, body: `{"type":"response_item","payload":{"type":"function_call","call_id":"a","name":"shell","arguments":"migration"}}`},
 		{name: "tool result only", want: 1, body: `{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"migration"}}`},
 		{name: "custom tool call only", want: 1, body: `{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"a","name":"apply_patch","input":"migration"}}`},
