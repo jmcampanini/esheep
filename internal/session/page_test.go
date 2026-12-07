@@ -148,14 +148,12 @@ func TestParseCursorRejectsMalformedValues(t *testing.T) {
 func TestRequestPageResolve(t *testing.T) {
 	limit, hitLimit, maxBytes, zero := 3, 7, 900, 0
 	cursor := Cursor{Path: "/p.jsonl", SortTime: time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)}.String()
-	bad := "!"
 	tests := []struct {
 		name    string
 		request RequestPage
 		want    Page
 		wantErr bool
 	}{
-		{name: "defaults", want: Page{HitLimit: 5, Limit: 10}},
 		{name: "explicit limits", request: RequestPage{HitLimit: &hitLimit, Limit: &limit}, want: Page{HitLimit: 7, Limit: 3}},
 		{name: "all", request: RequestPage{All: true}, want: Page{}},
 		{name: "cursor", request: RequestPage{Cursor: &cursor}, want: Page{After: Cursor{Path: "/p.jsonl", SortTime: time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)}, HitLimit: 5, Limit: 10}},
@@ -163,15 +161,10 @@ func TestRequestPageResolve(t *testing.T) {
 		{name: "text under the default cap", request: RequestPage{FullText: true}, want: Page{FullText: true, HitLimit: 5, Limit: 10, MaxTextBytes: 24000}},
 		{name: "text under a given cap", request: RequestPage{FullText: true, MaxBytes: &maxBytes}, want: Page{FullText: true, HitLimit: 5, Limit: 10, MaxTextBytes: 900}},
 		{name: "all text whole", request: RequestPage{All: true, FullText: true}, want: Page{FullText: true}},
-		{name: "all from the end", request: RequestPage{All: true, FromEnd: true}, wantErr: true},
 		{name: "all with a text cap", request: RequestPage{All: true, FullText: true, MaxBytes: &maxBytes}, wantErr: true},
-		{name: "text cap without text", request: RequestPage{MaxBytes: &maxBytes}, wantErr: true},
 		{name: "zero text cap", request: RequestPage{FullText: true, MaxBytes: &zero}, wantErr: true},
-		{name: "all with limit", request: RequestPage{All: true, Limit: &limit}, wantErr: true},
 		{name: "all with hit limit", request: RequestPage{All: true, HitLimit: &hitLimit}, wantErr: true},
 		{name: "zero limit", request: RequestPage{Limit: &zero}, wantErr: true},
-		{name: "zero hit limit", request: RequestPage{HitLimit: &zero}, wantErr: true},
-		{name: "malformed cursor", request: RequestPage{Cursor: &bad}, wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

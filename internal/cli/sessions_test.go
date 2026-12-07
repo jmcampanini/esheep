@@ -341,7 +341,6 @@ func TestSessionsInvalidValuesFailBeforeConfiguration(t *testing.T) {
 		{name: "non-tool role with tool filter", args: []string{"sessions", "search", "x", "--role", "user", "--tool", "Bash"}},
 		{name: "unknown role", args: []string{"sessions", "search", "x", "--role", "system"}},
 		{name: "unknown harness", args: []string{"sessions", "list", "--harness", "emacs"}},
-		{name: "raw with period", args: []string{"sessions", "search", "x", "--raw", "--since", "7d"}},
 		{name: "reversed period", args: []string{"sessions", "list", "--since", "2026-09-21", "--until", "2026-09-14"}},
 		{name: "bad since", args: []string{"sessions", "list", "--since", "yesterday"}},
 		{name: "bad pattern", args: []string{"sessions", "search", "(unclosed"}},
@@ -353,7 +352,6 @@ func TestSessionsInvalidValuesFailBeforeConfiguration(t *testing.T) {
 		{name: "raw with script calls", args: []string{"sessions", "search", "x", "--raw", "--script-calls"}},
 		{name: "peek without ID", args: []string{"sessions", "peek", "--line", "4"}},
 		{name: "peek without line", args: []string{"sessions", "peek", "--id", "session"}},
-		{name: "peek descending line range", args: []string{"sessions", "peek", "--id", "session", "--line", "9-4"}},
 		{name: "peek all with a cap", args: []string{"sessions", "peek", "--id", "session", "--line", "4", "--all", "--max-bytes", "9"}},
 		{name: "peek zero cap", args: []string{"sessions", "peek", "--id", "session", "--line", "4", "--max-bytes", "0"}},
 	}

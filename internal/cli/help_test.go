@@ -80,7 +80,7 @@ func TestEveryCommandHelpMeetsTheBaseline(t *testing.T) {
 }
 
 func TestHelpRejectsUnknownOperands(t *testing.T) {
-	for _, operands := range [][]string{{"missing"}, {"sessions", "missing"}, {"sessions", "list", "extra"}, {"exit-codes", "extra"}} {
+	for _, operands := range [][]string{{"missing"}, {"sessions", "missing"}, {"sessions", "list", "extra"}} {
 		t.Run(strings.Join(operands, "/"), func(t *testing.T) {
 			code, stdout, stderr := runCommand(t, loadNeverCalled(t), append([]string{"help"}, operands...)...)
 

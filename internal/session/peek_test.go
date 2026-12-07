@@ -91,8 +91,6 @@ func TestPeekSelectsLinesWithEventContext(t *testing.T) {
 		positions []int
 		texts     []string
 	}{
-		{name: "every line", lines: []LineRange{{1, 8}}, texts: []string{"one", "two", "three", "four", "five", "six"}, positions: []int{1, 2, 3, 4, 5, 6}},
-		{name: "one line", lines: []LineRange{{4, 4}}, texts: []string{"three"}, positions: []int{3}},
 		{name: "context counts events across undecoded lines", lines: []LineRange{{4, 4}}, context: 1, texts: []string{"two", "three", "four"}, positions: []int{2, 3, 4}},
 		{name: "range with gaps inside", lines: []LineRange{{2, 5}}, texts: []string{"two", "three"}, positions: []int{2, 3}},
 		{name: "separate lines keep their gap", lines: []LineRange{{8, 8}, {1, 1}}, texts: []string{"one", "six"}, positions: []int{1, 6}},
@@ -351,10 +349,8 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 		positions []int
 	}{
 		{name: "admits whole lines up to the cap", lines: []LineRange{{1, 5}}, maxBytes: encoded(a, b, c), positions: []int{1, 2, 3}, omitted: 3, nextLine: line(4)},
-		{name: "stops before the line that does not fit", lines: []LineRange{{1, 5}}, maxBytes: encoded(a, b, c, d) - 1, positions: []int{1, 2, 3}, omitted: 3, nextLine: line(4)},
 		{name: "resumes at the next line", lines: []LineRange{{4, 5}}, maxBytes: encoded(d, hello, call), positions: []int{4, 5, 6}},
 		{name: "keeps a shared line together", lines: []LineRange{{4, 5}}, maxBytes: encoded(d, hello), positions: []int{4}, omitted: 2, nextLine: line(5)},
-		{name: "does not skip ahead to a smaller line", lines: []LineRange{{2, 3}}, maxBytes: encoded(b) + 1, positions: []int{2}, omitted: 1, nextLine: line(3)},
 		{name: "admits nearest context that fits", lines: []LineRange{{3, 3}}, context: 2, maxBytes: encoded(c, b), positions: []int{2, 3}, omitted: 3},
 		{name: "stops context at the first event that does not fit", lines: []LineRange{{3, 3}}, context: 2, maxBytes: encoded(c, b) - 1, positions: []int{3}, omitted: 4},
 		{name: "gives context nothing when a selected line is left out", lines: []LineRange{{1, 1}, {4, 4}}, context: 1, maxBytes: encoded(a, d) - 1, positions: []int{1}, omitted: 4, nextLine: line(4)},

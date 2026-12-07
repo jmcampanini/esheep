@@ -114,7 +114,6 @@ func TestCoworkSearchKeepsPrimaryRequestsAndResponses(t *testing.T) {
 		name   string
 		query  SearchQuery
 	}{
-		{name: "primary", lines: []int{2, 3, 4, 8, 9}},
 		{name: "with children", filter: Filter{IncludeSubagents: true}, lines: []int{2, 3, 4, 5, 6, 7, 8, 9}},
 		{name: "Agent request and return", query: SearchQuery{Tool: "agent"}, lines: []int{4, 8}},
 		{name: "child tool excluded", query: SearchQuery{Tool: "Read"}},

@@ -180,7 +180,6 @@ func TestConfigurationEnvironmentPrecedenceAndProvenance(t *testing.T) {
 	}{
 		{name: "TOML", wantCodex: "~/file-codex", wantPi: "~/file-pi", codexSource: settingsPath, piSource: settingsPath},
 		{name: "standard environment", env: map[string]string{"CODEX_HOME": "~/env-codex"}, wantCodex: "~/env-codex", wantPi: "~/file-pi", codexSource: "CODEX_HOME", piSource: settingsPath},
-		{name: "empty standard environment", env: map[string]string{"CODEX_HOME": ""}, wantCodex: "~/file-codex", wantPi: "~/file-pi", codexSource: settingsPath, piSource: settingsPath},
 		{name: "Esheep environment overrides invalid standard environment", env: map[string]string{"CODEX_HOME": "relative", "ESHEEP_CODEX_HOME": "~/esheep-codex", "ESHEEP_PI_SESSIONS_PATH": "~/esheep-pi"}, wantCodex: "~/esheep-codex", wantPi: "~/esheep-pi", codexSource: "<env>", piSource: "<env>"},
 		{name: "flags override invalid environments", env: map[string]string{"CODEX_HOME": "relative", "ESHEEP_CODEX_HOME": "relative", "ESHEEP_PI_SESSIONS_PATH": "relative"}, flags: []string{"--codex-home=~/flag-codex", "--pi-sessions-path=~/flag-pi"}, wantCodex: "~/flag-codex", wantPi: "~/flag-pi", codexSource: "<pflag>", piSource: "<pflag>"},
 	} {

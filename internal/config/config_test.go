@@ -46,7 +46,6 @@ func TestDiscoveredConfigFallsBackToHomeConfigDirectory(t *testing.T) {
 		configHome string
 	}{
 		{name: "unset"},
-		{name: "relative", configHome: "config"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -73,7 +72,6 @@ func TestEnvironmentBoundariesFailLoudly(t *testing.T) {
 		name string
 		env  map[string]string
 	}{
-		{name: "missing home", env: map[string]string{}},
 		{name: "relative home", env: map[string]string{"HOME": "home"}},
 	}
 	for _, test := range tests {

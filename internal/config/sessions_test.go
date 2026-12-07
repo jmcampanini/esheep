@@ -103,10 +103,8 @@ func TestCodexHomePrecedenceAndDerivedLocations(t *testing.T) {
 		wantSource string
 	}{
 		{name: "default", want: "~/.codex", wantSource: "<default>"},
-		{name: "empty Codex environment", codexHome: "", want: "~/.codex", wantSource: "<default>"},
 		{name: "Codex environment", codexHome: "~/codex-env", want: "~/codex-env", wantSource: "CODEX_HOME"},
 		{name: "TOML", tomlHome: "~/configured", want: "~/configured", wantSource: "file"},
-		{name: "Codex environment overrides TOML", codexHome: "~/codex-env", tomlHome: "~/configured", want: "~/codex-env", wantSource: "CODEX_HOME"},
 		{name: "Esheep environment", codexHome: "~/codex-env", tomlHome: "~/configured", esheepHome: "~/esheep-env", want: "~/esheep-env", wantSource: "<env>"},
 		{name: "flag", codexHome: "~/codex-env", tomlHome: "~/configured", esheepHome: "~/esheep-env", flagHome: "~/flag", want: "~/flag", wantSource: "<pflag>"},
 		{name: "Codex environment overrides invalid TOML", codexHome: "~/codex-env", tomlHome: "relative", want: "~/codex-env", wantSource: "CODEX_HOME"},

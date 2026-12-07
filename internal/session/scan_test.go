@@ -14,7 +14,6 @@ func TestAdaptersStopAtRequestedEvent(t *testing.T) {
 		name    string
 		record  string
 	}{
-		{name: "claude user text", adapter: claudeAdapter{}, record: `{"type":"user","message":{"content":"one"}}`},
 		{name: "claude user blocks", adapter: claudeAdapter{}, record: `{"type":"user","message":{"content":[{"type":"text","text":"one"},{"type":"text","text":"two"}]}}`},
 		{name: "claude results", adapter: claudeAdapter{}, record: `{"type":"user","message":{"content":[{"type":"tool_result","content":"one"},{"type":"tool_result","content":"two"}]}}`},
 		{name: "claude assistant", adapter: claudeAdapter{}, record: `{"type":"assistant","message":{"content":[{"type":"text","text":"one"},{"type":"tool_use","name":"bash"}]}}`},

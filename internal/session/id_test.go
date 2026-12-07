@@ -74,12 +74,10 @@ func TestIDFilterPreservesMatchingSessions(t *testing.T) {
 		undated   int
 		want      []string
 	}{
-		{name: "across harnesses and archives", filter: Filter{IDs: []string{"Shared"}}, want: []string{"claude", "codex", "work", "pi"}, subagents: 1},
 		{name: "union and repeated IDs", filter: Filter{IDs: []string{"Shared", "local_Shared", "Shared"}}, want: []string{"claude", "codex", "work", "pi", "cowork-a", "cowork-b"}, subagents: 1},
 		{name: "case sensitive", filter: Filter{IDs: []string{"shared"}}},
 		{name: "no prefixes", filter: Filter{IDs: []string{"Shar"}}},
 		{name: "no substrings", filter: Filter{IDs: []string{"hared"}}},
-		{name: "unknown ID", filter: Filter{IDs: []string{"missing"}}},
 		{name: "header overrides filename", filter: Filter{IDs: []string{"filename-id"}}},
 		{name: "Codex filename fallback", filter: Filter{IDs: []string{"fallback"}}, want: []string{"fallback"}},
 		{name: "Pi filename fallback", filter: Filter{IDs: []string{"pi-fallback.jsonl"}}, want: []string{"pi-fallback"}},

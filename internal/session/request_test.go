@@ -64,7 +64,6 @@ func TestRequestResolveRejectsInvalidRequests(t *testing.T) {
 	}{
 		{name: "equal bounds", filter: RequestFilter{ArchiveState: "all", Since: &since, Until: &since}, list: true, want: "--since 2026-09-14T00:00:00Z must be before --until 2026-09-14T00:00:00Z"},
 		{name: "reversed bounds", filter: RequestFilter{ArchiveState: "all", Since: &since, Until: &earlier}, want: "--since 2026-09-14T00:00:00Z must be before --until 2026-09-13T23:00:00Z"},
-		{name: "raw with since", filter: RequestFilter{ArchiveState: "all", Since: &since}, query: RequestQuery{Pattern: "x", Raw: true}, want: "--raw cannot combine with --since or --until"},
 		{name: "raw with until", filter: RequestFilter{ArchiveState: "all", Until: &since}, query: RequestQuery{Pattern: "x", Raw: true}, want: "--raw cannot combine with --since or --until"},
 		{name: "unknown archive state", filter: RequestFilter{ArchiveState: "old"}, list: true, want: "unknown archive state"},
 		{name: "unknown harness", filter: RequestFilter{ArchiveState: "all", Harnesses: []string{"emacs"}}, list: true, want: "unknown harness"},

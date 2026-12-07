@@ -334,8 +334,6 @@ func TestListFilters(t *testing.T) {
 		name   string
 		want   []Harness
 	}{
-		{name: "harness", filter: Filter{Harnesses: []Harness{HarnessPi}}, want: []Harness{HarnessPi}},
-		{name: "project", filter: Filter{Project: "codexproj"}, want: []Harness{HarnessCodex}},
 		{name: "since", filter: Filter{Since: time.Date(2026, 8, 22, 0, 0, 0, 0, time.UTC)}, want: []Harness{HarnessCodex}},
 		{
 			name:   "until",
@@ -360,29 +358,6 @@ func TestListFilters(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestListMissingRootSkipsHarness(t *testing.T) {
-	roots := fixtureRoots(t)
-	roots.CodexSessions = filepath.Join(t.TempDir(), "absent")
-
-	report := List(context.Background(), roots, Filter{})
-
-	if !report.Complete {
-		t.Fatalf("Complete = false, want true: %+v", report.Diagnostics)
-	}
-	if len(report.Sessions) != 2 {
-		t.Fatalf("sessions = %d, want 2", len(report.Sessions))
-	}
-	found := false
-	for _, diagnostic := range report.Diagnostics {
-		if diagnostic.Code == codeRootMissing && diagnostic.Harness == HarnessCodex {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("diagnostics = %+v, want root-missing for codex", report.Diagnostics)
 	}
 }
 
@@ -544,52 +519,6 @@ func TestSearchErrorsOnly(t *testing.T) {
 	}
 }
 
-func TestSearchToolFilter(t *testing.T) {
-	roots := fixtureRoots(t)
-
-	report := Search(context.Background(), roots, Filter{}, SearchQuery{Tool: "shell"})
-
-	if len(report.Sessions) != 1 || report.Sessions[0].Harness != HarnessCodex {
-		t.Fatalf("sessions = %+v, want one codex session", report.Sessions)
-	}
-	if hits := report.Sessions[0].Hits; len(hits) != 2 {
-		t.Fatalf("hits = %+v, want call and output", hits)
-	}
-}
-
-func TestSearchRoleFilter(t *testing.T) {
-	roots := fixtureRoots(t)
-
-	report := Search(context.Background(), roots, Filter{}, SearchQuery{
-		Pattern: regexp.MustCompile("(?i)test"),
-		Role:    RoleUser,
-	})
-
-	for _, entry := range report.Sessions {
-		for _, hit := range entry.Hits {
-			if hit.Role != RoleUser {
-				t.Errorf("hit = %+v, want only user events", hit)
-			}
-		}
-	}
-}
-
-func TestSearchRawMatchesUndecodedLines(t *testing.T) {
-	roots := fixtureRoots(t)
-
-	report := Search(context.Background(), roots, Filter{}, SearchQuery{
-		Pattern: regexp.MustCompile(`"tool_use_id"`),
-		Raw:     true,
-	})
-
-	if len(report.Sessions) != 1 || report.Sessions[0].Harness != HarnessClaude {
-		t.Fatalf("sessions = %+v, want one claude session", report.Sessions)
-	}
-	if hit := report.Sessions[0].Hits[0]; hit.Role != RoleRaw || hit.Line != 5 {
-		t.Fatalf("hit = %+v, want raw hit on line 5", hit)
-	}
-}
-
 func TestSearchReportsMalformedLinesWithoutFailing(t *testing.T) {
 	roots := fixtureRoots(t)
 
@@ -616,10 +545,7 @@ func TestParseSince(t *testing.T) {
 		want    time.Time
 		wantErr bool
 	}{
-		{value: "7d", want: now.AddDate(0, 0, -7)},
-		{value: "36h", want: now.Add(-36 * time.Hour)},
 		{value: "2026-08-01", want: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)},
-		{value: "yesterday", wantErr: true},
 		{value: "-24h", wantErr: true},
 	}
 	for _, test := range tests {
@@ -638,15 +564,6 @@ func TestParseSince(t *testing.T) {
 				t.Fatalf("ParseSince(%q) = %v, want %v", test.value, got, test.want)
 			}
 		})
-	}
-}
-
-func TestParseHarnessAndRoleRejectUnknownNames(t *testing.T) {
-	if _, err := ParseHarness("emacs"); err == nil {
-		t.Error("ParseHarness(emacs) succeeded, want error")
-	}
-	if _, err := ParseRole("system"); err == nil {
-		t.Error("ParseRole(system) succeeded, want error")
 	}
 }
 

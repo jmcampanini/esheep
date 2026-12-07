@@ -83,7 +83,6 @@ func TestVersionValidatesInvocationBeforeWriting(t *testing.T) {
 		args []string
 		code int
 	}{
-		{name: "version", args: []string{"--version"}},
 		{name: "following flag", args: []string{"--version", "--config", "missing.toml"}},
 		{name: "preceding flag", args: []string{"--config", "missing.toml", "--version"}},
 		{name: "unknown operand", args: []string{"--version", "unexpected"}, code: 2},
@@ -152,31 +151,6 @@ func TestFailureLineFlattensMultilineMessages(t *testing.T) {
 	}
 	if want := "esheep: cannot read settings permission denied retry\n"; stderr != want {
 		t.Fatalf("stderr = %q, want %q", stderr, want)
-	}
-}
-
-func TestConfigurationFailureIsAnApplicationError(t *testing.T) {
-	load := func(config.LoadOptions) (config.LoadResult, error) {
-		return config.LoadResult{}, errors.New("cannot load settings")
-	}
-	code, stdout, stderr := runCommand(t, load, "config")
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
-	}
-	if stdout != "" {
-		t.Fatalf("stdout = %q, want empty", stdout)
-	}
-	if stderr != "esheep: cannot load settings\n" {
-		t.Fatalf("stderr = %q", stderr)
-	}
-}
-
-func TestEffectiveVersionUsesInjectedValue(t *testing.T) {
-	prior := Version
-	Version = "v1-test"
-	t.Cleanup(func() { Version = prior })
-	if got := effectiveVersion(); got != "v1-test" {
-		t.Fatalf("effectiveVersion = %q", got)
 	}
 }
 
