@@ -7,9 +7,9 @@ lockfile_platforms = ["linux-x64", "macos-arm64"]
 
 [tools]
 go = "1.27.5"
-golangci-lint = "2.15.0"
-goreleaser = "2.20.5"
-"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+golangci-lint = "2.16.0"
+goreleaser = "2.20.6"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 node = "26.15.0"
 "npm:markdownlint-cli2" = "0.24.2"
 
