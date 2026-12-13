@@ -4,13 +4,14 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: release
+  queue: max
 
 jobs:
   check:
@@ -26,13 +27,14 @@ jobs:
 
       - name: Verify the tag
         env:
+          REF_TYPE: ${{ github.ref_type }}
           TAG: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           number='(0|[1-9][0-9]*)'
           identifier="(${number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
           version_pattern="^v${number}\.${number}\.${number}(-${identifier}(\.${identifier})*)?$"
-          if ! printf '%s\n' "$TAG" | grep -Eq "$version_pattern"; then
+          if [ "$REF_TYPE" != tag ] || ! printf '%s\n' "$TAG" | grep -Eq "$version_pattern"; then
             echo "$TAG is not a version tag"
             exit 1
           fi
