@@ -1,7 +1,11 @@
 changelog:
-  exclude:
-    labels:
-      - dependencies
-    authors:
-      - dependabot
-      - dependabot[bot]
+  categories:
+    - title: Changes that triggered a release
+      labels:
+        - "release:major"
+        - "release:minor"
+        - "release:patch"
+    - title: Other changes
+      labels: ["*"]
+      exclude:
+        labels: [dependencies]

@@ -22,6 +22,12 @@
       "automerge": true
     },
     {
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require", "indirect", "replace"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "addLabels": ["release:patch"]
+    },
+    {
       "matchManagers": ["github-actions"],
       "addLabels": ["github-actions"],
       "groupName": "actions"
@@ -74,6 +80,7 @@
       "matchManagers": ["mise", "gomod"],
       "matchDepNames": ["go"],
       "matchUpdateTypes": ["patch"],
+      "addLabels": ["release:patch"],
       "automerge": true
     }
   ]
