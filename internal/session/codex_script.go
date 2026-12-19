@@ -73,39 +73,38 @@ func (v *scriptCommands) Enter(node js.INode) js.IVisitor {
 			js.Walk(v, n.X)
 			return nil
 		}
+	case *js.CallExpr:
+		v.visitCall(n)
 	}
-	call, ok := node.(*js.CallExpr)
-	if !ok {
-		return v
-	}
+	return v
+}
+
+func (v *scriptCommands) visitCall(call *js.CallExpr) {
 	method, ok := call.X.(*js.DotExpr)
 	if !ok || method.Y.String() != "exec_command" {
-		return v
+		return
 	}
 	receiver, ok := method.X.(*js.Var)
 	if !ok || receiver.Decl != js.NoDecl || string(receiver.Data) != "tools" {
-		return v
+		return
 	}
 	v.found = true
-	if len(call.Args.List) != 1 {
-		v.unknown = true
-		return v
-	}
-	obj, ok := call.Args.List[0].Value.(*js.ObjectExpr)
-	if !ok {
-		v.unknown = true
-		return v
-	}
-	request := scriptRequest(obj)
+	request := scriptRequest(call.Args)
 	if request == nil {
 		v.unknown = true
 	} else if *request {
 		v.escalated = true
 	}
-	return v
 }
 
-func scriptRequest(obj *js.ObjectExpr) *bool {
+func scriptRequest(args js.Args) *bool {
+	if len(args.List) != 1 {
+		return nil
+	}
+	obj, ok := args.List[0].Value.(*js.ObjectExpr)
+	if !ok {
+		return nil
+	}
 	request := new(false)
 	for _, field := range obj.List {
 		if field.Name == nil || field.Name.IsComputed() {
