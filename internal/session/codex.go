@@ -120,7 +120,7 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	}
 	eligible := true
 	var cwd string
-	decoder := codexDecoder{scriptCalls: a.scriptCalls, toolNames: make(map[string]string)}
+	decoder := newCodexDecoder(a.scriptCalls)
 	err := forEachLine(t.path, func(line int, data []byte) bool {
 		var envelope codexEnvelope
 		if json.Unmarshal(data, &envelope) != nil {
@@ -193,7 +193,7 @@ func codexFallbackID(path string) string {
 
 func (a codexAdapter) scan(path string, visit func(event) bool) (int, error) {
 	malformed := 0
-	decoder := codexDecoder{scriptCalls: a.scriptCalls, toolNames: make(map[string]string)}
+	decoder := newCodexDecoder(a.scriptCalls)
 	err := forEachLine(path, func(line int, data []byte) bool {
 		var envelope codexEnvelope
 		if json.Unmarshal(data, &envelope) != nil {
@@ -206,22 +206,54 @@ func (a codexAdapter) scan(path string, visit func(event) bool) (int, error) {
 	return malformed, err
 }
 
+type codexCall struct {
+	name    string
+	sandbox *Sandbox
+}
+
+func newCodexDecoder(scriptCalls bool) *codexDecoder {
+	return &codexDecoder{scriptCalls: scriptCalls, calls: make(map[string]codexCall), policies: make(map[string]string)}
+}
+
+func (d *codexDecoder) turnPolicy(id string) string {
+	if id == "" {
+		return d.policy
+	}
+	return d.policies[id]
+}
+
 // codexDecoder shares event interpretation between inventory eligibility and search.
 type codexDecoder struct {
 	provenanceUserMessages bool
 	scriptCalls            bool
-	toolNames              map[string]string
+	calls                  map[string]codexCall
+	policy                 string
+	policies               map[string]string
 }
 
 func (d *codexDecoder) decode(envelope codexEnvelope, base event, visit func(event) bool) bool {
 	base.kind, base.origin = KindMessage, EventOrigin{Kind: EventOriginUnknown}
 	switch envelope.Type {
+	case "turn_context":
+		var turn struct {
+			ID     string `json:"turn_id"`
+			Policy struct {
+				Type string `json:"type"`
+			} `json:"sandbox_policy"`
+		}
+		d.policy = ""
+		if json.Unmarshal(envelope.Payload, &turn) == nil {
+			d.policy = turn.Policy.Type
+		}
+		if turn.ID != "" {
+			d.policies[turn.ID] = d.policy
+		}
 	case "response_item":
-		provenance, more := codexResponseEvents(envelope.Payload, base, d.toolNames, visit)
+		provenance, more := d.codexResponseEvents(envelope.Payload, base, visit)
 		d.provenanceUserMessages = provenance || d.provenanceUserMessages
 		return more
 	case "event_msg":
-		return codexEventMessage(envelope.Payload, base, d.provenanceUserMessages, d.scriptCalls, visit)
+		return d.codexEventMessage(envelope.Payload, base, visit)
 	}
 	return true
 }
@@ -229,8 +261,9 @@ func (d *codexDecoder) decode(envelope codexEnvelope, base event, visit func(eve
 // codexResponseEvents emits messages and tool calls from the response_item
 // stream and reports whether it found provenance-tagged user content and
 // whether scanning should continue.
-func codexResponseEvents(raw json.RawMessage, base event, toolNames map[string]string, visit func(event) bool) (bool, bool) {
+func (d *codexDecoder) codexResponseEvents(raw json.RawMessage, base event, visit func(event) bool) (bool, bool) {
 	var payload struct {
+		TurnID    string `json:"turn_id"`
 		Arguments string `json:"arguments"`
 		CallID    string `json:"call_id"`
 		Content   []struct {
@@ -276,19 +309,21 @@ func codexResponseEvents(raw json.RawMessage, base event, toolNames map[string]s
 			}
 		}
 	case "function_call", "custom_tool_call":
-		if payload.CallID != "" {
-			toolNames[payload.CallID] = payload.Name
-		}
 		base.callID, base.kind, base.origin = payload.CallID, KindToolCall, EventOrigin{Kind: EventOriginAgent}
 		base.role, base.tool = RoleTool, payload.Name
 		base.text = payload.Arguments
 		if base.text == "" {
 			base.text = payload.Input
 		}
+		base.sandbox = codexSandbox(payload.Name, base.text, d.turnPolicy(payload.TurnID))
+		if payload.CallID != "" {
+			d.calls[payload.CallID] = codexCall{name: payload.Name, sandbox: base.sandbox}
+		}
 		return false, visit(base)
 	case "function_call_output", "custom_tool_call_output":
 		base.callID, base.kind, base.origin = payload.CallID, KindToolResult, EventOrigin{Kind: EventOriginTool}
-		base.role, base.tool = RoleTool, toolNames[payload.CallID]
+		call := d.calls[payload.CallID]
+		base.role, base.tool, base.sandbox = RoleTool, call.name, call.sandbox
 		base.text, base.textless = flattenText(payload.Output)
 		return false, visit(base)
 	}
@@ -298,9 +333,10 @@ func codexResponseEvents(raw json.RawMessage, base event, toolNames map[string]s
 // codexEventMessage emits legacy user messages, the commands and MCP calls
 // of item_completed records, and mcp_tool_call_end results with their Ok/Err
 // union.
-func codexEventMessage(raw json.RawMessage, base event, provenanceUserMessages, scriptCalls bool, visit func(event) bool) bool {
+func (d *codexDecoder) codexEventMessage(raw json.RawMessage, base event, visit func(event) bool) bool {
 	var payload struct {
 		CallID        string `json:"call_id"`
+		TurnID        string `json:"turn_id"`
 		CompletedAtMS int64  `json:"completed_at_ms"`
 		Invocation    struct {
 			Tool string `json:"tool"`
@@ -315,13 +351,18 @@ func codexEventMessage(raw json.RawMessage, base event, provenanceUserMessages, 
 		return true
 	}
 	switch payload.Type {
+	case "task_started":
+		d.policy = d.policies[payload.TurnID]
 	case "user_message":
-		if !provenanceUserMessages && payload.Message != "" {
+		if !d.provenanceUserMessages && payload.Message != "" {
 			base.role, base.text = RoleUser, payload.Message
 			return visit(base)
 		}
 	case "item_completed":
-		return codexItemEvents(payload.Item, payload.StartedAtMS, payload.CompletedAtMS, scriptCalls, base, visit)
+		if payload.Item.Type == "CommandExecution" {
+			base.sandbox = &Sandbox{Policy: d.turnPolicy(payload.TurnID), Execution: SandboxUnknown}
+		}
+		return codexItemEvents(payload.Item, payload.StartedAtMS, payload.CompletedAtMS, d.scriptCalls, base, visit)
 	case "mcp_tool_call_end":
 		var result map[string]json.RawMessage
 		if json.Unmarshal(payload.Result, &result) != nil {

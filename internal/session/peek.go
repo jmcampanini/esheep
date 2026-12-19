@@ -36,6 +36,7 @@ type Event struct {
 	ParentCallID   string      `json:"parent_call_id,omitempty"`
 	Position       int         `json:"position"`
 	Role           Role        `json:"role"`
+	Sandbox        *Sandbox    `json:"sandbox,omitempty"`
 	Text           string      `json:"text"`
 	TextBytes      int         `json:"text_bytes,omitempty"`
 	TextCut        bool        `json:"text_cut,omitempty"`
@@ -151,6 +152,7 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 			ParentCallID:   e.parentCallID,
 			Position:       report.TotalEvents,
 			Role:           e.role,
+			Sandbox:        e.sandbox,
 			Text:           e.text,
 			Timestamp:      e.timestamp,
 			Tool:           e.tool,

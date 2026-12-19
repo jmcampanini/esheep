@@ -75,6 +75,7 @@ type event struct {
 	origin       EventOrigin
 	parentCallID string
 	role         Role
+	sandbox      *Sandbox
 	subagent     bool
 	text         string
 	textless     []string
@@ -114,6 +115,7 @@ type Hit struct {
 	Origin       EventOrigin `json:"origin"`
 	ParentCallID string      `json:"parent_call_id,omitempty"`
 	Role         Role        `json:"role"`
+	Sandbox      *Sandbox    `json:"sandbox,omitempty"`
 	Text         string      `json:"text,omitempty"`
 	TextBytes    int         `json:"text_bytes,omitempty"`
 	TextCut      bool        `json:"text_cut,omitempty"`
@@ -301,12 +303,14 @@ func (ids idFilter) matches(id string) bool {
 // criteria. ScriptCalls also considers the commands and MCP calls a Codex
 // script ran without failing.
 type SearchQuery struct {
-	ErrorsOnly  bool
-	Pattern     *regexp.Regexp
-	Raw         bool
-	Role        Role
-	ScriptCalls bool
-	Tool        string
+	ErrorsOnly          bool
+	EscalationRequested bool
+	Sandbox             SandboxExecution
+	Pattern             *regexp.Regexp
+	Raw                 bool
+	Role                Role
+	ScriptCalls         bool
+	Tool                string
 }
 
 // ParseSince interprets a lower bound as a day count
@@ -518,15 +522,23 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 		if !ok {
 			return true
 		}
-		if filter.hasPeriod() && !filter.contains(e.timestamp) {
-			if e.timestamp.IsZero() {
-				result.undated++
-			}
+		if filter.hasPeriod() && !e.timestamp.IsZero() && !filter.contains(e.timestamp) {
 			return true
 		}
 		hit.position = position
 		result.hits = append(result.hits, hit)
 		return true
+	})
+	// A later Claude result can supply the execution state of an earlier call.
+	result.hits = slices.DeleteFunc(result.hits, func(hit Hit) bool {
+		if !query.matchesSandbox(hit.Sandbox) {
+			return true
+		}
+		if filter.hasPeriod() && hit.Timestamp.IsZero() {
+			result.undated++
+			return true
+		}
+		return false
 	})
 	return result
 }
@@ -550,7 +562,19 @@ func matchRawLine(line int, data []byte, pattern *regexp.Regexp) (Hit, bool) {
 	return Hit{Excerpt: excerpt(string(data), loc), Kind: KindRaw, Line: line, Origin: EventOrigin{Kind: EventOriginUnknown}, Role: RoleRaw, position: line}, true
 }
 
+func (q SearchQuery) matchesSandbox(s *Sandbox) bool {
+	if q.Sandbox != "" && (s == nil || s.Execution != q.Sandbox) {
+		return false
+	}
+	return !q.EscalationRequested || (s != nil && s.EscalationRequested != nil && *s.EscalationRequested)
+}
+
 func matchEvent(e event, query SearchQuery) (Hit, bool) {
+	if query.Sandbox != "" || query.EscalationRequested {
+		if e.sandbox == nil || (!query.ErrorsOnly && e.kind != KindToolCall) {
+			return Hit{}, false
+		}
+	}
 	if query.Role != "" && e.role != query.Role {
 		return Hit{}, false
 	}
@@ -576,6 +600,7 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 		Origin:       e.origin,
 		ParentCallID: e.parentCallID,
 		Role:         e.role,
+		Sandbox:      e.sandbox,
 		Timestamp:    e.timestamp,
 		Tool:         e.tool,
 	}, true

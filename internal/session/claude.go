@@ -105,10 +105,11 @@ func claudeLatestTitle(path string) (string, error) {
 
 func (claudeAdapter) scan(path string, visit func(event) bool) (int, error) {
 	malformed := 0
-	toolNames := make(map[string]string)
+	calls := make(claudeCalls)
 	err := forEachLine(path, func(line int, data []byte) bool {
 		var envelope struct {
 			claudeOriginMetadata
+			Sandboxed json.RawMessage `json:"sandboxed"`
 			IsMeta    bool            `json:"isMeta"`
 			Message   json.RawMessage `json:"message"`
 			Timestamp string          `json:"timestamp"`
@@ -122,9 +123,9 @@ func (claudeAdapter) scan(path string, visit func(event) bool) (int, error) {
 		switch envelope.Type {
 		case "user":
 			base.origin = envelope.eventOrigin()
-			return claudeUserEvents(envelope.Message, envelope.IsMeta, base, toolNames, visit)
+			return claudeUserEvents(envelope.Message, envelope.IsMeta, envelope.Sandboxed, base, calls, visit)
 		case "assistant":
-			return claudeAssistantEvents(envelope.Message, base, toolNames, visit)
+			return claudeAssistantEvents(envelope.Message, base, calls, visit)
 		}
 		return true
 	})
@@ -145,7 +146,7 @@ type claudeContentItem struct {
 // claudeUserEvents emits user text and tool results. A user record's content
 // is either the typed prompt string or an array mixing text and tool_result
 // blocks; isMeta marks injected text the human never wrote.
-func claudeUserEvents(message json.RawMessage, isMeta bool, base event, toolNames map[string]string, visit func(event) bool) bool {
+func claudeUserEvents(message json.RawMessage, isMeta bool, sandboxed json.RawMessage, base event, calls claudeCalls, visit func(event) bool) bool {
 	base.kind = KindMessage
 	var wrapper struct {
 		Content json.RawMessage `json:"content"`
@@ -165,6 +166,18 @@ func claudeUserEvents(message json.RawMessage, isMeta bool, base event, toolName
 	if json.Unmarshal(wrapper.Content, &items) != nil {
 		return true
 	}
+	// The flag belongs to the envelope, so multiple results are ambiguous.
+	if sandboxed != nil {
+		results := 0
+		for _, item := range items {
+			if item.Type == "tool_result" {
+				results++
+			}
+		}
+		if results != 1 {
+			sandboxed = nil
+		}
+	}
 	for _, item := range items {
 		switch item.Type {
 		case "text":
@@ -178,7 +191,8 @@ func claudeUserEvents(message json.RawMessage, isMeta bool, base event, toolName
 		case "tool_result":
 			e := base
 			e.callID, e.kind, e.origin = item.ToolUseID, KindToolResult, EventOrigin{Kind: EventOriginTool}
-			e.role, e.tool = RoleTool, toolNames[item.ToolUseID]
+			e.role, e.tool = RoleTool, calls[item.ToolUseID].name
+			e.sandbox = calls.resultSandbox(item.ToolUseID, sandboxed)
 			e.text, e.textless = flattenText(item.Content)
 			e.failed = item.IsError != nil && *item.IsError
 			if !visit(e) {
@@ -189,7 +203,7 @@ func claudeUserEvents(message json.RawMessage, isMeta bool, base event, toolName
 	return true
 }
 
-func claudeAssistantEvents(message json.RawMessage, base event, toolNames map[string]string, visit func(event) bool) bool {
+func claudeAssistantEvents(message json.RawMessage, base event, calls claudeCalls, visit func(event) bool) bool {
 	base.kind = KindMessage
 	base.origin = EventOrigin{Kind: EventOriginAgent}
 	var wrapper struct {
@@ -209,10 +223,13 @@ func claudeAssistantEvents(message json.RawMessage, base event, toolNames map[st
 				}
 			}
 		case "tool_use":
-			if item.ID != "" {
-				toolNames[item.ID] = item.Name
-			}
 			e := base
+			if item.Name == "Bash" {
+				e.sandbox = claudeSandbox(item.Input)
+			}
+			if item.ID != "" {
+				calls[item.ID] = claudeCall{name: item.Name, sandbox: e.sandbox}
+			}
 			e.callID, e.kind = item.ID, KindToolCall
 			e.role, e.tool, e.text = RoleTool, item.Name, compactJSON(item.Input)
 			if !visit(e) {
