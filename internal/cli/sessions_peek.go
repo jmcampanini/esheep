@@ -114,8 +114,8 @@ true appears when the cap cut the text, with "text_bytes", the size of the
 whole recorded text. "omitted_content" appears on a tool result whose
 recorded content has blocks without text, listing each such block type once
 as the harness names it, for example image. Each event also contains "kind",
-"role", "origin", "tool", "timestamp", "error", "call_id", and
-"parent_call_id" exactly as a search hit does;
+"role", "origin", "tool", "timestamp", "error", "call_id",
+"parent_call_id", and optional "sandbox" exactly as a search hit does;
 'esheep sessions search --help' defines them, and 'esheep help origin'
 defines origins.
 

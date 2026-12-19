@@ -555,3 +555,64 @@ func writeSessionTranscript(t *testing.T, path string, lines ...string) {
 		t.Fatal(err)
 	}
 }
+
+func TestCommandSandboxSearch(t *testing.T) {
+	home := filepath.Join(workDir, "command-sandbox")
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	writeSessionTranscript(t, filepath.Join(home, ".claude", "projects", "project", "sample.jsonl"),
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","id":"call","input":{"command":"build","dangerouslyDisableSandbox":true}}]}}`,
+		`{"type":"user","sandboxed":false,"message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"ok"}]}}`)
+	args := []string{"sessions", "search", "--harness", "claude", "--sandbox", "outside", "--escalation-requested"}
+	found := runEsheep(t, env, append(args, "--json", "--full-text")...)
+	assertSuccess(t, found)
+	var report struct {
+		Matched  int `json:"matched_hits"`
+		Sessions []struct {
+			Hits []struct {
+				Line    int    `json:"line"`
+				Text    string `json:"text"`
+				Sandbox struct {
+					Execution string `json:"execution"`
+					Requested bool   `json:"escalation_requested"`
+				} `json:"sandbox"`
+			} `json:"hits"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(found.stdout), &report); err != nil || report.Matched != 1 || len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != 1 {
+		t.Fatalf("sandbox search: %s, %v", found.stdout, err)
+	}
+	hit := report.Sessions[0].Hits[0]
+	if hit.Line != 1 || !strings.Contains(hit.Text, "build") || hit.Sandbox.Execution != "outside" || !hit.Sandbox.Requested {
+		t.Fatalf("hit: %+v", hit)
+	}
+	for _, args := range [][]string{args, {"sessions", "peek", "--id", "sample", "--line", "2"}} {
+		result := runEsheep(t, env, args...)
+		if result.exitCode != 0 || !strings.Contains(result.stdout, "sandbox=outside escalation_requested=true") {
+			t.Errorf("%v: %#v", args, result)
+		}
+	}
+	for _, flags := range [][]string{{"--sandbox", "bad"}, {"--sandbox="}, {"--sandbox", "unknown", "--role", "user"}, {"--raw", ".", "--escalation-requested"}} {
+		result := runEsheep(t, env, append([]string{"sessions", "search"}, flags...)...)
+		if result.exitCode != 1 || result.stdout != "" || result.stderr == "" {
+			t.Errorf("%v: %#v", flags, result)
+		}
+	}
+}
+
+func TestUnknownEscalationIsVisibleInText(t *testing.T) {
+	home := filepath.Join(workDir, "unknown-escalation")
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	writeSessionTranscript(t, filepath.Join(home, ".codex", "sessions", "request.jsonl"),
+		`{"type":"session_meta","payload":{"id":"request"}}`,
+		`{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"}}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"await tools.exec_command(opts)"}}`)
+	for _, args := range [][]string{
+		{"sessions", "search", "--harness", "codex", "--sandbox", "unknown"},
+		{"sessions", "peek", "--id", "request", "--line", "3"},
+	} {
+		result := runEsheep(t, env, args...)
+		if result.exitCode != 0 || !strings.Contains(result.stdout, "sandbox=unknown policy=workspace-write escalation_requested=unknown") {
+			t.Errorf("%v: %#v", args, result)
+		}
+	}
+}

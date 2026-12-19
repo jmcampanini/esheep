@@ -14,6 +14,8 @@ func newSessionsSearchCommand(load configLoader, operations commandOperations) *
 	var all bool
 	var cursor string
 	var errorsOnly bool
+	var escalationRequested bool
+	var sandbox string
 	var filterFlags sessionFilterFlags
 	var fromEnd bool
 	var fullText bool
@@ -36,16 +38,16 @@ esheep decodes every transcript line before matching, so the pattern runs
 against what was actually said or done, not escaped JSON: user text,
 assistant text, and tool calls and results (tool arguments and output). The
 pattern is a case-insensitive Go regular expression and is optional when
---tool or --errors already select events. An empty pattern fails with exit 1;
-use '.' to select every event that has text. A hit carries an excerpt of the
-event. --full-text adds the event's complete text, and 'sessions peek' prints
-a hit's complete text with the events around it.
+--tool, --errors, --sandbox, or --escalation-requested selects events.
+An empty pattern fails with exit 1. Use '.' to select every event that has
+text. A hit carries an excerpt of the event. --full-text adds the event's
+complete text, and 'sessions peek' prints a hit with the events around it.
 
---id limits which sessions are searched; it does not select events. A pattern,
---tool, or --errors is still required. 'sessions list' with --id locates a
-session without searching its content. Subagent sessions are searched only
-with --subagents. Those are the transcripts a harness marks as subagents and
-the sessions a convention recognizes as delegated.
+--id limits which sessions are searched. A pattern or tool filter is still
+required. 'sessions list' with --id locates a session without searching its
+content. Subagent sessions are searched only with --subagents. Those are the
+transcripts a harness marks as subagents and the sessions a convention
+recognizes as delegated.
 
 Search always scans every selected transcript, then returns one page of the
 results. Sessions follow the documented session order below; hits within a
@@ -90,10 +92,29 @@ which sessions a search left out. A page holds --limit sessions, so raise
 
 --role limits matching to user, assistant, or tool events. --tool limits to
 calls of and results from one tool. --errors keeps only tool results whose
-grammar flags a failure. Tool calls and results have the role tool, so --tool
-and --errors combine with no other --role value. --raw drops to byte-level
-matching against the undecoded lines and cannot combine with --role, --tool,
---errors, --script-calls, --since, or --until.
+grammar flags a failure. All tool filters require role tool when --role is
+given. --raw matches undecoded lines and cannot combine with --role,
+--tool, --errors, --sandbox, --escalation-requested, --script-calls, --since,
+or --until.
+
+--sandbox inside, outside, or unknown selects command calls by recorded
+execution. --escalation-requested selects calls that explicitly ask for more
+access. Together they require both conditions. Each filter searches the
+call once, using its text and timestamp. With --errors they search failed
+results instead, using the result's text and timestamp.
+Setting --escalation-requested=false disables the filter. To find known
+ordinary calls, select "escalation_requested" equal to false in JSON.
+
+Claude Code and Cowork Bash calls use the linked result's sandboxed flag
+and the input's dangerouslyDisableSandbox request. Codex and ChatGPT Work
+record a turn policy, which cannot establish where a command ran. The
+exec_command, shell, and shell_command tools can request escalation in
+their arguments. A Codex exec script with direct tools.exec_command calls
+is searched as one script. Literal sandbox_permissions requests belong to
+the script, never to an individual CommandExecution record. Scripts are
+parsed without running them. Calls inside functions or conditional branches
+can be missed. Dynamic arguments can leave the request unknown. Other
+tools, messages, and raw lines have no sandbox metadata.
 
 Codex and ChatGPT Work run commands and MCP calls from scripts. A transcript
 records the script as one tool call and one result. Newer transcripts also
@@ -176,6 +197,14 @@ no text or the cap is smaller than its first character. "text_cut": true
 appears when the cap cut the text, with "text_bytes", the size of the whole
 recorded text.
 
+Command calls and linked results include a "sandbox" object. "policy" is
+the recorded sandbox policy name when available. "execution" is "inside",
+"outside", or "unknown". "escalation_requested" is true for an explicit
+request, false for known ordinary arguments, and null when unknown.
+Neither a request nor a failure establishes execution or approval.
+Text output shows sandbox= and escalation_requested= with unknown for
+missing evidence. It also shows policy= when a policy was recorded.
+
 Each hit has its own "origin" object with "kind": unknown, human, agent,
 harness, or tool, saying what produced the event. 'esheep help origin'
 defines the kinds and their evidence. Raw hits have unknown origin and no
@@ -196,6 +225,7 @@ and shows origin and recorded call IDs.`,
   esheep sessions search timeout --since 7d --cursor CURSOR
   esheep sessions search . --id SESSION_ID --hit-limit 50
   esheep sessions search --errors --since 7d --json
+  esheep sessions search --sandbox outside --escalation-requested --json
   esheep sessions search . --role user --hit-limit 1 --full-text --json
   esheep sessions search 'mise run' --harness codex --script-calls`,
 		Args: cobra.MaximumNArgs(1),
@@ -204,7 +234,13 @@ and shows origin and recorded call IDs.`,
 			if err != nil {
 				return err
 			}
-			requestQuery := session.RequestQuery{Errors: errorsOnly, Pattern: strings.Join(args, ""), Raw: raw, Role: role, ScriptCalls: scriptCalls, Tool: tool}
+			if command.Flags().Changed("sandbox") && sandbox == "" {
+				return errors.New("--sandbox must be inside, outside, or unknown")
+			}
+			requestQuery := session.RequestQuery{
+				Errors: errorsOnly, EscalationRequested: escalationRequested, Sandbox: sandbox,
+				Pattern: strings.Join(args, ""), Raw: raw, Role: role, ScriptCalls: scriptCalls, Tool: tool,
+			}
 			filter, query, err := session.ResolveSearch(requestFilter, requestQuery)
 			if err != nil {
 				return err
@@ -255,6 +291,8 @@ and shows origin and recorded call IDs.`,
 	registerSessionFilterFlags(command, &filterFlags)
 	command.Flags().BoolVar(&all, "all", false, "return every matching session and hit")
 	command.Flags().StringVar(&cursor, "cursor", "", "return the sessions after the page that printed this cursor")
+	command.Flags().BoolVar(&escalationRequested, "escalation-requested", false, "select explicit requests for additional access (false disables this filter)")
+	command.Flags().StringVar(&sandbox, "sandbox", "", "filter command execution (inside, outside, unknown)")
 	command.Flags().BoolVar(&errorsOnly, "errors", false, "keep only tool results flagged as failures")
 	command.Flags().BoolVar(&fromEnd, "from-end", false, "keep each session's last --hit-limit hits instead of its first")
 	command.Flags().BoolVar(&fullText, "full-text", false, "add each returned hit's complete recorded text")

@@ -51,8 +51,8 @@ func (r SearchReport) ReadText(ctx context.Context, query SearchQuery, maxBytes 
 var errTranscriptChanged = errors.New("transcript changed since the search found its hits; rerun the command")
 
 // hitsWithText matches the match's hits again where the search found them
-// and returns those matches with their recorded text, reading until the last
-// of them.
+// and returns those matches with their recorded text, including later results
+// that establish execution for selected Claude calls.
 func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 	hits := slices.Clone(m.Hits)
 	if len(hits) == 0 {
@@ -64,6 +64,7 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 	}
 
 	found := 0
+	needResults := false
 	replace := func(position int, again Hit, matched bool, text string) bool {
 		hit := byPosition[position]
 		if !matched || again.Line != hit.Line {
@@ -73,7 +74,10 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 		again.setText(text, maxBytes)
 		*hit = again
 		found++
-		return found < len(hits)
+		if again.Sandbox != nil && again.Kind == KindToolCall && (m.Harness == HarnessClaude || m.Harness == HarnessClaudeCowork) {
+			needResults = true
+		}
+		return needResults || found < len(hits)
 	}
 	var err error
 	if query.Raw {
@@ -98,7 +102,7 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 	if err != nil {
 		return nil, err
 	}
-	if found < len(hits) {
+	if found < len(hits) || slices.ContainsFunc(hits, func(h Hit) bool { return !query.matchesSandbox(h.Sandbox) }) {
 		return nil, errTranscriptChanged
 	}
 	return hits, nil

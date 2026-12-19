@@ -57,7 +57,7 @@ func (a coworkAdapter) meta(t transcript, ids idFilter) describedSession {
 		}
 	}
 
-	decoder := coworkDecoder{toolNames: make(map[string]map[string]string)}
+	decoder := coworkDecoder{calls: make(map[string]claudeCalls)}
 	meta.err = forEachLine(t.path, func(line int, data []byte) bool {
 		var envelope coworkEnvelope
 		if json.Unmarshal(data, &envelope) != nil {
@@ -124,6 +124,7 @@ func readCoworkCompanion(path string, info os.FileInfo) ([]byte, error) {
 
 type coworkEnvelope struct {
 	claudeOriginMetadata
+	Sandboxed       json.RawMessage `json:"sandboxed"`
 	AuditTimestamp  string          `json:"_audit_timestamp"`
 	IsMeta          bool            `json:"isMeta"`
 	IsSynthetic     bool            `json:"isSynthetic"`
@@ -142,31 +143,31 @@ func (e coworkEnvelope) event(line int) event {
 }
 
 type coworkDecoder struct {
-	toolNames map[string]map[string]string
+	calls map[string]claudeCalls
 }
 
 func (d *coworkDecoder) decode(envelope coworkEnvelope, base event, visit func(event) bool) bool {
 	if envelope.Type != "user" && envelope.Type != "assistant" {
 		return true
 	}
-	names := d.toolNames[envelope.ParentToolUseID]
-	if names == nil {
-		names = make(map[string]string)
-		d.toolNames[envelope.ParentToolUseID] = names
+	calls := d.calls[envelope.ParentToolUseID]
+	if calls == nil {
+		calls = make(claudeCalls)
+		d.calls[envelope.ParentToolUseID] = calls
 	}
 	switch envelope.Type {
 	case "user":
 		base.origin = envelope.eventOrigin()
-		return claudeUserEvents(envelope.Message, envelope.IsMeta || envelope.IsSynthetic, base, names, visit)
+		return claudeUserEvents(envelope.Message, envelope.IsMeta || envelope.IsSynthetic, envelope.Sandboxed, base, calls, visit)
 	case "assistant":
-		return claudeAssistantEvents(envelope.Message, base, names, visit)
+		return claudeAssistantEvents(envelope.Message, base, calls, visit)
 	}
 	return true
 }
 
 func (coworkAdapter) scan(path string, visit func(event) bool) (int, error) {
 	malformed := 0
-	decoder := coworkDecoder{toolNames: make(map[string]map[string]string)}
+	decoder := coworkDecoder{calls: make(map[string]claudeCalls)}
 	err := forEachLine(path, func(line int, data []byte) bool {
 		var envelope coworkEnvelope
 		if json.Unmarshal(data, &envelope) != nil {

@@ -74,7 +74,7 @@ func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd b
 				marker = "error  "
 			}
 			if _, err := fmt.Fprintf(writer, "  :%-6d %-*s  %s  %s  %s%s\n", hit.Line, width, eventLabel(hit.Kind, hit.Role, hit.Tool),
-				eventTime(hit.Timestamp), eventMetadata(hit.Origin, hit.CallID, hit.ParentCallID), marker, clean(hit.Excerpt)); err != nil {
+				eventTime(hit.Timestamp), eventMetadata(hit.Origin, hit.CallID, hit.ParentCallID, hit.Sandbox), marker, clean(hit.Excerpt)); err != nil {
 				return err
 			}
 			if err := writeEventText(writer, hit.Text, hit.TextCut, hit.TextBytes); err != nil {
@@ -137,7 +137,7 @@ func writePeekEvent(writer io.Writer, event session.Event) error {
 		markers += "  error"
 	}
 	if _, err := fmt.Fprintf(writer, ":%d  %s  %s  %s%s\n", event.Line, eventLabel(event.Kind, event.Role, event.Tool),
-		eventTime(event.Timestamp), eventMetadata(event.Origin, event.CallID, event.ParentCallID), markers); err != nil {
+		eventTime(event.Timestamp), eventMetadata(event.Origin, event.CallID, event.ParentCallID, event.Sandbox), markers); err != nil {
 		return err
 	}
 	return writeEventText(writer, event.Text, event.TextCut, event.TextBytes)
@@ -312,13 +312,24 @@ func eventTime(timestamp time.Time) string {
 	return timestamp.Local().Format("2006-01-02 15:04:05")
 }
 
-func eventMetadata(origin session.EventOrigin, callID, parentCallID string) string {
+func eventMetadata(origin session.EventOrigin, callID, parentCallID string, sandbox *session.Sandbox) string {
 	metadata := "origin=" + formatOrigin(string(origin.Kind), origin.Evidence)
 	if callID != "" {
 		metadata += " call_id=" + clean(callID)
 	}
 	if parentCallID != "" {
 		metadata += " parent_call_id=" + clean(parentCallID)
+	}
+	if sandbox != nil {
+		metadata += " sandbox=" + string(sandbox.Execution)
+		if sandbox.Policy != "" {
+			metadata += " policy=" + clean(sandbox.Policy)
+		}
+		if sandbox.EscalationRequested != nil {
+			metadata += fmt.Sprintf(" escalation_requested=%t", *sandbox.EscalationRequested)
+		} else {
+			metadata += " escalation_requested=unknown"
+		}
 	}
 	return metadata
 }

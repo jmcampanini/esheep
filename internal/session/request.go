@@ -24,12 +24,14 @@ type RequestFilter struct {
 // RequestQuery is the unvalidated form of SearchQuery. Pattern is the user's
 // regular expression source before case folding is applied.
 type RequestQuery struct {
-	Errors      bool
-	Pattern     string
-	Raw         bool
-	Role        string
-	ScriptCalls bool
-	Tool        string
+	Errors              bool
+	EscalationRequested bool
+	Sandbox             string
+	Pattern             string
+	Raw                 bool
+	Role                string
+	ScriptCalls         bool
+	Tool                string
 }
 
 // RequestPage is the unvalidated form of Page. A nil field was not given.
@@ -193,7 +195,15 @@ func (f RequestFilter) Resolve() (Filter, error) {
 }
 
 func (q RequestQuery) resolve() (SearchQuery, error) {
-	query := SearchQuery{ErrorsOnly: q.Errors, Raw: q.Raw, ScriptCalls: q.ScriptCalls, Tool: q.Tool}
+	query := SearchQuery{
+		ErrorsOnly: q.Errors, Raw: q.Raw, ScriptCalls: q.ScriptCalls, Tool: q.Tool,
+		EscalationRequested: q.EscalationRequested, Sandbox: SandboxExecution(q.Sandbox),
+	}
+	switch query.Sandbox {
+	case "", SandboxInside, SandboxOutside, SandboxUnknown:
+	default:
+		return SearchQuery{}, fmt.Errorf("invalid --sandbox %q (expected inside, outside, or unknown)", q.Sandbox)
+	}
 	if q.Role != "" {
 		role, err := ParseRole(q.Role)
 		if err != nil {
@@ -209,17 +219,18 @@ func (q RequestQuery) resolve() (SearchQuery, error) {
 		query.Pattern = pattern
 	}
 
-	if query.Pattern == nil && query.Tool == "" && !query.ErrorsOnly {
-		return SearchQuery{}, errors.New("search requires a pattern, --tool, or --errors")
+	toolFilter := query.Tool != "" || query.ErrorsOnly || query.Sandbox != "" || query.EscalationRequested
+	if query.Pattern == nil && !toolFilter {
+		return SearchQuery{}, errors.New("search requires a pattern, --tool, --errors, --sandbox, or --escalation-requested")
 	}
-	if query.Raw && (query.Role != "" || query.Tool != "" || query.ErrorsOnly || query.ScriptCalls) {
-		return SearchQuery{}, errors.New("--raw cannot combine with --role, --tool, --errors, or --script-calls")
+	if query.Raw && (query.Role != "" || toolFilter || query.ScriptCalls) {
+		return SearchQuery{}, errors.New("--raw cannot combine with --role, --tool, --errors, --sandbox, --escalation-requested, or --script-calls")
 	}
 	if query.Raw && query.Pattern == nil {
 		return SearchQuery{}, errors.New("--raw requires a pattern")
 	}
-	if query.Role != "" && query.Role != RoleTool && (query.Tool != "" || query.ErrorsOnly) {
-		return SearchQuery{}, fmt.Errorf("--tool and --errors select tool calls and results, whose role is tool; drop --role %s or pass --role tool", query.Role)
+	if query.Role != "" && query.Role != RoleTool && toolFilter {
+		return SearchQuery{}, fmt.Errorf("--tool, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role %s or pass --role tool", query.Role)
 	}
 	return query, nil
 }
