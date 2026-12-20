@@ -4,8 +4,6 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-process.env.TZ = 'America/New_York';
-const project = 'esheep';
 const bumps = ['patch', 'minor', 'major'];
 
 export function request(labels) {
@@ -23,7 +21,7 @@ export function atMerge(events, sha) {
     if (event.event === 'labeled') labels.add(event.label.name);
     if (event.event === 'unlabeled') labels.delete(event.label.name);
     if (event.event === 'merged' && event.commit_id === sha)
-      return { ...request(labels), merged: event.created_at };
+      return request(labels);
   }
   throw Error('Missing merge event for ' + sha);
 }
@@ -35,16 +33,6 @@ export function nextTag(base, changes) {
   if (bump === 'major') return 'v' + (major + 1n) + '.0.0';
   if (bump === 'minor') return 'v' + major + '.' + (minor + 1n) + '.0';
   return 'v' + major + '.' + minor + '.' + (patch + 1n);
-}
-
-export function overdue({ immediate, merged }, now) {
-  const since = new Date(merged);
-  if (immediate && now - since >= 3600000) return true;
-  const friday = new Date(now);
-  friday.setHours(16, 0, 0, 0);
-  friday.setDate(friday.getDate() - (friday.getDay() + 2) % 7);
-  if (friday > now) friday.setDate(friday.getDate() - 7);
-  return since <= friday;
 }
 
 function run(program, ...args) {
@@ -72,7 +60,7 @@ function pending(base) {
       continue;
     }
     const change = atMerge(list('issues/' + pr.number + '/timeline'), sha);
-    if (change.bump) changes.push({ ...change, sha, number: pr.number });
+    if (change.bump) changes.push({ ...change, sha });
   }
   return changes;
 }
@@ -81,13 +69,13 @@ function release(tag) {
   return list('releases').find(r => r.tag_name === tag);
 }
 
-export function complete(record) {
+export function complete(record, project) {
   if (!record || record.draft) return false;
-  verifyAssets(record);
+  verifyAssets(record, project);
   return true;
 }
 
-function verifyAssets(record) {
+function verifyAssets(record, project = run('yq', '-er', '.project_name', '.goreleaser.yaml')) {
   const prefix = project + '_' + record.tag_name.slice(1) + '_';
   const names = record.assets.filter(a => a.state === 'uploaded' && a.size > 0).map(a => a.name);
   for (const suffix of ['linux_amd64.tar.gz', 'linux_arm64.tar.gz', 'darwin_amd64.tar.gz',
@@ -113,20 +101,11 @@ async function decide(mode) {
   const base = run('git', 'tag', '--sort=-v:refname').split('\n')
     .find(tag => /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag));
   if (base) run('git', 'merge-base', '--is-ancestor', base, 'HEAD');
-  if (base && !complete(release(base))) {
-    if (mode === 'audit') throw Error('Unpublished tag ' + base + '. Run the tag workflow.');
-    await publish(base);
-  }
-  const changes = pending(base);
-  await processChanges(mode, base, changes, cut);
+  if (base && !complete(release(base))) await publish(base);
+  await processChanges(mode, base, pending(base), cut);
 }
 
 export async function processChanges(mode, base, changes, create, head = () => run('git', 'rev-parse', 'HEAD')) {
-  if (mode === 'audit') {
-    const missed = changes.filter(change => overdue(change, new Date()));
-    if (missed.length) throw Error('Overdue releases for PRs ' + missed.map(c => c.number).join(', '));
-    return;
-  }
   let previous = base ?? 'v0.0.0';
   let batch = [];
   for (const change of changes) {
@@ -173,7 +152,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     case 'push':
     case 'schedule':
     case 'workflow_dispatch':
-    case 'audit':
       await decide(mode);
       break;
     default:
