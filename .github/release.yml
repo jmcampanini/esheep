@@ -1,10 +1,10 @@
 changelog:
   categories:
-    - title: Changes that triggered a release
+    - title: Versioned changes
       labels:
-        - "release:major"
-        - "release:minor"
-        - "release:patch"
+        - "version:major"
+        - "version:minor"
+        - "version:patch"
     - title: Other changes
       labels: ["*"]
       exclude:

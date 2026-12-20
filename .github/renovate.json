@@ -25,7 +25,7 @@
       "matchManagers": ["gomod"],
       "matchDepTypes": ["require", "indirect", "replace"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "addLabels": ["release:patch"]
+      "addLabels": ["version:patch"]
     },
     {
       "matchManagers": ["github-actions"],
@@ -80,8 +80,20 @@
       "matchManagers": ["mise", "gomod"],
       "matchDepNames": ["go"],
       "matchUpdateTypes": ["patch"],
-      "addLabels": ["release:patch"],
+      "addLabels": ["version:patch"],
       "automerge": true
+    },
+    {
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require", "indirect", "replace"],
+      "matchJsonata": ["isVulnerabilityAlert = true"],
+      "addLabels": ["security", "version:patch", "release"]
+    },
+    {
+      "matchManagers": ["mise", "gomod"],
+      "matchDepNames": ["go"],
+      "matchJsonata": ["isVulnerabilityAlert = true"],
+      "addLabels": ["security", "version:patch", "release"]
     }
   ]
 }

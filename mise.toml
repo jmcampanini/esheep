@@ -79,10 +79,14 @@ fi
 description = "Check dependencies and reachable code for known vulnerabilities."
 run = "govulncheck ./..."
 
+[tasks.test-release]
+description = "Test release decisions and recovery."
+run = "node --test .github/scripts/release.test.mjs"
+
 # check is read-only: it must leave the tracked tree unchanged and create nothing outside ignored paths. CI fails when it leaves a tracked change or a non-ignored untracked file behind. Add report-only tasks here; fixers (fmt, lint-fix, tidy) stay out.
 [tasks.check]
 description = "Run the complete local verification contract."
-depends = ["fmt-check", "tidy-check", "lint", "lint-markdown", "test", "version-check", "vuln", "release-snapshot"]
+depends = ["test-release", "fmt-check", "tidy-check", "lint", "lint-markdown", "test", "version-check", "vuln", "release-snapshot"]
 
 [tasks.release-snapshot]
 description = "Build release archives into dist/ with GoReleaser without publishing."
@@ -92,7 +96,7 @@ run = [
 ]
 
 [tasks.release]
-description = "Build and publish the release for the checked-out tag (release workflow only)."
+description = "Build and upload a draft release for the checked-out tag (release workflow only)."
 run = """
 if [ "${GITHUB_ACTIONS:-}" != "true" ] || [ "${GITHUB_WORKFLOW:-}" != "release" ] || [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
   echo "release publishes artifacts and runs only from the release workflow on a tag; use 'mise run release-snapshot' locally" >&2
