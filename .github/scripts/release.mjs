@@ -53,9 +53,9 @@ function pending(base) {
   const commits = run('git', 'rev-list', '--first-parent', '--reverse', range);
   const changes = [];
   for (const sha of commits.split('\n').filter(Boolean)) {
-    const pr = list('commits/' + sha + '/pulls').find(pr => pr.merge_commit_sha === sha);
+    const pr = list('commits/' + sha + '/pulls').find(candidate => candidate.merge_commit_sha === sha);
     if (!pr) {
-      if (run('git', 'show', '-s', '--format=%s', sha).match(/\(#\d+\)$/))
+      if (/\(#\d+\)$/.test(run('git', 'show', '-s', '--format=%s', sha)))
         throw Error('Missing squash pull request for ' + sha);
       continue;
     }
