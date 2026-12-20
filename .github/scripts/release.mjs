@@ -100,14 +100,13 @@ function verifyAssets(record) {
 async function publish(tag) {
   const dispatch = api('actions/workflows/release.yml/dispatches', '-f', 'ref=' + tag);
   console.log('Publishing', tag, dispatch.html_url);
-  for (;;) {
+  let result;
+  do {
     await wait(10000);
-    const result = api('actions/runs/' + dispatch.workflow_run_id);
-    if (result.status !== 'completed') continue;
-    if (result.conclusion !== 'success' || !complete(release(tag)))
-      throw Error('Publication failed for ' + tag + '. Retry the tag workflow.');
-    return;
-  }
+    result = api('actions/runs/' + dispatch.workflow_run_id);
+  } while (result.status !== 'completed');
+  if (result.conclusion !== 'success' || !complete(release(tag)))
+    throw Error('Publication failed for ' + tag + '. Retry the tag workflow.');
 }
 
 async function decide(mode) {
