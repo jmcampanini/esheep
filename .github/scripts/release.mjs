@@ -15,13 +15,14 @@ export function request(labels) {
   return { bump: versions[0], immediate };
 }
 
-export function atMerge(events, sha) {
-  const labels = new Set();
-  for (const event of events) {
-    if (event.event === 'labeled') labels.add(event.label.name);
-    if (event.event === 'unlabeled') labels.delete(event.label.name);
-    if (event.event === 'merged' && event.commit_id === sha)
-      return request(labels);
+export function atMerge(sha, pulls, timeline) {
+  for (const { number } of pulls) {
+    const labels = new Set();
+    for (const event of timeline(number)) {
+      if (event.event === 'labeled') labels.add(event.label.name);
+      if (event.event === 'unlabeled') labels.delete(event.label.name);
+      if (event.event === 'merged' && event.commit_id === sha) return request(labels);
+    }
   }
   throw Error('Missing merge event for ' + sha);
 }
@@ -53,13 +54,13 @@ function pending(base) {
   const commits = run('git', 'rev-list', '--first-parent', '--reverse', range);
   const changes = [];
   for (const sha of commits.split('\n').filter(Boolean)) {
-    const pr = list('commits/' + sha + '/pulls').find(candidate => candidate.merge_commit_sha === sha);
-    if (!pr) {
+    const pulls = list('commits/' + sha + '/pulls');
+    if (!pulls.length) {
       if (/\(#\d+\)$/.test(run('git', 'show', '-s', '--format=%s', sha)))
         throw Error('Missing squash pull request for ' + sha);
       continue;
     }
-    const change = atMerge(list('issues/' + pr.number + '/timeline'), sha);
+    const change = atMerge(sha, pulls, number => list('issues/' + number + '/timeline'));
     if (change.bump) changes.push({ ...change, sha });
   }
   return changes;
