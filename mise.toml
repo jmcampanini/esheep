@@ -11,7 +11,7 @@ golangci-lint = "2.16.0"
 goreleaser = "2.20.6"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 node = "26.15.1"
-"npm:markdownlint-cli2" = "0.24.2"
+"npm:markdownlint-cli2" = "0.25.0"
 
 [env]
 # Go's default GOTOOLCHAIN=auto lets it download and run whatever toolchain go.mod asks for. local pins execution to the Go that mise installed, so mise.toml is the only place the toolchain version is decided.
