@@ -64,15 +64,25 @@ func TestReadTextCutsAtTheCapOnARuneBoundary(t *testing.T) {
 	}
 }
 
-func TestReadTextOfARawHitIsItsUndecodedLine(t *testing.T) {
+func TestReadTextKeepsRawLinesAcrossBufferRefills(t *testing.T) {
 	root := t.TempDir()
-	line := `{"type":"progress","note":"compacting"}`
-	writeTranscript(t, filepath.Join(root, "project", "session.jsonl"), time.Now(), claudeUserLine(t, "hello"), line)
+	lines := []string{
+		`{"type":"progress","note":"compacting"}`,
+		"compacting " + strings.Repeat("a", 80*1024),
+		"compacting " + strings.Repeat("b", 80*1024),
+		"compacting done",
+	}
+	writeTranscript(t, filepath.Join(root, "project", "session.jsonl"), time.Now(), lines...)
 
 	report := searchPageText(Roots{Claude: root}, SearchQuery{Pattern: regexp.MustCompile("compacting"), Raw: true}, Page{}, 0)
 
-	if len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != 1 || report.Sessions[0].Hits[0].Text != line {
-		t.Errorf("report = %+v, want the one raw hit carrying %q", report.Sessions, line)
+	if !report.Complete || len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != len(lines) {
+		t.Fatalf("search returned %d hits, want %d", report.MatchedHits, len(lines))
+	}
+	for i, hit := range report.Sessions[0].Hits {
+		if hit.Line != i+1 || hit.Text != lines[i] {
+			t.Errorf("raw hit %d did not retain its undecoded line", i+1)
+		}
 	}
 }
 
