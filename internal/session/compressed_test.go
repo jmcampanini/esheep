@@ -179,8 +179,7 @@ func TestSinceSkipsBackdatedRolloutsBeforeReadingIDs(t *testing.T) {
 	roots := Roots{CodexSessions: root}
 	modified := time.Date(2026, 10, 2, 11, 59, 59, 0, time.UTC)
 	writeCompressedTranscript(t, filepath.Join(root, "main.jsonl.zst"), modified, compressedRollout...)
-	broken := filepath.Join(root, "broken.jsonl.zst")
-	writeFile(t, broken, modified, []byte("not zstd"))
+	writeFile(t, filepath.Join(root, "broken.jsonl.zst"), modified, []byte("not zstd"))
 	query := SearchQuery{Pattern: regexp.MustCompile("compressed-session-probe")}
 	filter := Filter{
 		Harnesses: []Harness{HarnessCodex},
