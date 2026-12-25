@@ -37,7 +37,7 @@ func (piAdapter) meta(t transcript, ids idFilter) describedSession {
 			Timestamp string `json:"timestamp"`
 			Type      string `json:"type"`
 		}
-		if json.Unmarshal(data, &record) != nil {
+		if decodeRecord(data, &record) != nil {
 			return line < piMetaLimit
 		}
 		switch record.Type {
@@ -65,40 +65,38 @@ func (piAdapter) scan(path string, visit func(event) bool) (int, error) {
 	malformed := 0
 	err := forEachLine(path, func(line int, data []byte) bool {
 		var envelope struct {
-			Message   json.RawMessage `json:"message"`
-			Timestamp string          `json:"timestamp"`
-			Type      string          `json:"type"`
+			Message   messageField[piMessage] `json:"message"`
+			Timestamp string                  `json:"timestamp"`
+			Type      string                  `json:"type"`
 		}
-		if json.Unmarshal(data, &envelope) != nil {
+		if decodeRecord(data, &envelope) != nil {
 			malformed++
 			return true
 		}
 		if envelope.Type != "message" {
 			return true
 		}
-		return piMessageEvents(envelope.Message, event{line: line, timestamp: parseTimestamp(envelope.Timestamp)}, visit)
+		return piMessageEvents(envelope.Message.value, event{line: line, timestamp: parseTimestamp(envelope.Timestamp)}, visit)
 	})
 	return malformed, err
 }
 
-func piMessageEvents(raw json.RawMessage, base event, visit func(event) bool) bool {
+type piMessage struct {
+	Content []struct {
+		Arguments json.RawMessage `json:"arguments"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Text      string          `json:"text"`
+		Type      string          `json:"type"`
+	} `json:"content"`
+	IsError    *bool  `json:"isError"`
+	Role       string `json:"role"`
+	ToolCallID string `json:"toolCallId"`
+	ToolName   string `json:"toolName"`
+}
+
+func piMessageEvents(message piMessage, base event, visit func(event) bool) bool {
 	base.kind, base.origin = KindMessage, EventOrigin{Kind: EventOriginUnknown}
-	var message struct {
-		Content []struct {
-			Arguments json.RawMessage `json:"arguments"`
-			ID        string          `json:"id"`
-			Name      string          `json:"name"`
-			Text      string          `json:"text"`
-			Type      string          `json:"type"`
-		} `json:"content"`
-		IsError    *bool  `json:"isError"`
-		Role       string `json:"role"`
-		ToolCallID string `json:"toolCallId"`
-		ToolName   string `json:"toolName"`
-	}
-	if json.Unmarshal(raw, &message) != nil {
-		return true
-	}
 	switch message.Role {
 	case "user", "assistant":
 		role := RoleUser
