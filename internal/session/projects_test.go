@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,14 +28,16 @@ func TestCodexAndWorkProjectsIncludeWorkspaceRootsAcrossSavedTurns(t *testing.T)
 				lines = append(lines, `{"type":"event_msg","payload":{"type":"token_count"}}`)
 			}
 			lines = append(lines,
-				`{"type":"turn_context","payload":{"workspace_roots":["/work/api","/work/web"]}}`,
+				`{"payload":{"padding":"`+strings.Repeat("x", 64*1024)+`","workspace_roots":["/work/api","/work/web"]},"type":"turn_context"}`,
+				`{"type":"turn\u005fcontext","payload":{"workspace_roots":["/work/tools"]}}`,
+				`{"type":"event_msg","payload":{"message":"turn_context","workspace_roots":["/ignored"]}}`,
 				`{"type":"turn_context","payload":{"workspace_roots":[]}}`,
 			)
 			path := filepath.Join(root, "main.jsonl")
 			writeTranscript(t, path, time.Now(), lines...)
 			roots := Roots{CodexSessions: root}
 
-			for _, project := range []string{"", "DOCS", "web", "api", "fallback"} {
+			for _, project := range []string{"", "DOCS", "web", "tools", "api", "fallback"} {
 				filter := Filter{Harnesses: []Harness{harness}, Project: project}
 				list := List(context.Background(), roots, filter)
 				search := Search(context.Background(), roots, filter, SearchQuery{Pattern: regexp.MustCompile("migration")})
@@ -49,7 +52,7 @@ func TestCodexAndWorkProjectsIncludeWorkspaceRootsAcrossSavedTurns(t *testing.T)
 				if wantCount == 0 {
 					continue
 				}
-				want := []string{"/work/api", "/work/docs", "/work/web"}
+				want := []string{"/work/api", "/work/docs", "/work/web", "/work/tools"}
 				if !slices.Equal(list.Sessions[0].Projects, want) || !slices.Equal(search.Sessions[0].Projects, want) {
 					t.Errorf("projects = %v / %v, want %v", list.Sessions[0].Projects, search.Sessions[0].Projects, want)
 				}

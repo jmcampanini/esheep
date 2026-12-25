@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -182,27 +184,72 @@ func walkJSONLTranscripts(root string, rules walkRules) ([]transcript, []Diagnos
 	return transcripts, diagnostics
 }
 
-// flattenText extracts human-readable text from a value that is either a
+// decodeRecord keeps v1 field matching and merging but validates while decoding.
+// On error the caller must discard the partially decoded value.
+func decodeRecord(data []byte, dst any) error {
+	return jsonv2.Unmarshal(data, dst, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
+}
+
+// A mistyped message or block invalidates just its enclosing object or
+// array. Finish that value so syntax errors still reach the record decoder.
+func decodeNested[T any](dec *jsontext.Decoder, kind jsontext.Kind, dst *T) error {
+	var zero T
+	*dst = zero
+	if dec.PeekKind() != kind {
+		return dec.SkipValue()
+	}
+	depth := dec.StackDepth()
+	if err := jsonv2.UnmarshalDecode(dec, dst); err != nil {
+		if _, ok := errors.AsType[*jsonv2.SemanticError](err); !ok {
+			return err
+		}
+		*dst = zero
+		for dec.StackDepth() > depth {
+			if _, err := dec.ReadToken(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type messageField[T any] struct {
+	value T
+}
+
+func (m *messageField[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	return decodeNested(dec, '{', &m.value)
+}
+
+type textOrBlocks[T any] struct {
+	occurrences int
+	text        string
+	blocks      []T
+}
+
+func (c *textOrBlocks[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	*c = textOrBlocks[T]{occurrences: c.occurrences + 1}
+	if dec.PeekKind() == '"' {
+		return jsonv2.UnmarshalDecode(dec, &c.text)
+	}
+	return decodeNested(dec, '[', &c.blocks)
+}
+
+type textBlock struct {
+	Text *string `json:"text"`
+	Type string  `json:"type"`
+}
+
+// flattenText extracts human-readable text from content that is either a
 // JSON string or an array of content blocks carrying "text" fields. It also
 // returns the distinct types of the blocks that carry no text field.
-func flattenText(raw json.RawMessage) (string, []string) {
-	if len(raw) == 0 {
-		return "", nil
+func flattenText(content textOrBlocks[textBlock]) (string, []string) {
+	if len(content.blocks) == 0 {
+		return content.text, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text, nil
-	}
-	var blocks []struct {
-		Text *string `json:"text"`
-		Type string  `json:"type"`
-	}
-	if json.Unmarshal(raw, &blocks) != nil {
-		return "", nil
-	}
-	parts := make([]string, 0, len(blocks))
+	parts := make([]string, 0, len(content.blocks))
 	var textless []string
-	for _, block := range blocks {
+	for _, block := range content.blocks {
 		switch {
 		case block.Text == nil:
 			textless = appendDistinctType(textless, block.Type)
