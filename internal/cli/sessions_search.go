@@ -49,8 +49,8 @@ content. Subagent sessions are searched only with --subagents. Those are the
 transcripts a harness marks as subagents and the sessions a convention
 recognizes as delegated.
 
-Search always scans every selected transcript, then returns one page of the
-results. Sessions follow the documented session order below; hits within a
+Search scans every transcript that passes the filters, then returns a page of
+results. Sessions follow the documented session order below. Hits within a
 session follow transcript line order. A page holds at most --limit sessions
 (default 10), each with its first --hit-limit hits (default 5). --from-end
 keeps each session's last --hit-limit hits instead. --all returns every
@@ -173,8 +173,8 @@ false. "sources" lists each session root the search considered, ordered by
 harness and path, with "harness", "path" (omitted for a disabled harness),
 "status" (searched, missing, unusable, or disabled), and "matched_sessions"
 from that root. Roots excluded by --harness or --archive-state are not listed.
-Counts cover only readable history: "complete" still reports whether the scan
-read every selected file.
+Counts cover only readable history. A root still counts as searched when
+--since skips all its transcripts.
 
 Text output begins with the same summary: matched and returned counts, the
 sources, and the next cursor when more sessions remain. A session with

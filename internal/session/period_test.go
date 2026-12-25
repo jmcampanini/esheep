@@ -65,11 +65,11 @@ func TestPeriodContainsHalfOpenBounds(t *testing.T) {
 	}
 }
 
-func TestPeriodMembershipIgnoresFileAndSessionTimes(t *testing.T) {
+func TestPeriodScansTranscriptsAtTheCutoffAndAfterUntil(t *testing.T) {
 	since := time.Date(2026, 9, 14, 0, 0, 0, 0, time.UTC)
 	until := time.Date(2026, 9, 22, 0, 0, 0, 0, time.UTC)
 	filter := Filter{Since: since, Until: until}
-	for _, start := range []string{"2026-09-22T00:00:00Z"} {
+	for _, start := range []string{"2026-08-20T00:00:00Z", "2026-09-22T00:00:00Z"} {
 		t.Run(start, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "period.jsonl")
@@ -153,7 +153,7 @@ func TestPeriodListReportsOnlyScannedMalformedLines(t *testing.T) {
 			if qualifying {
 				stamp = "2026-09-18T12:00:00Z"
 			}
-			writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
+			writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC),
 				"malformed before",
 				fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":"retry"}}`, stamp),
 				"malformed after",
