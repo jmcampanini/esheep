@@ -160,7 +160,8 @@ func Read(ctx context.Context, roots Roots, query ReadQuery) (ReadReport, error)
 			withheld.otherRole = append(withheld.otherRole, lineRole{e.line, e.role})
 			return true
 		}
-		decoded := Event{
+		text, textBytes, textCut := capText(e.text, query.MaxEventBytes)
+		events = append(events, Event{
 			CallID:         e.callID,
 			Error:          e.failed,
 			Kind:           e.kind,
@@ -171,14 +172,12 @@ func Read(ctx context.Context, roots Roots, query ReadQuery) (ReadReport, error)
 			Position:       report.TotalEvents,
 			Role:           e.role,
 			Sandbox:        e.sandbox,
-			Text:           e.text,
+			Text:           text,
+			TextBytes:      textBytes,
+			TextCut:        textCut,
 			Timestamp:      e.timestamp,
 			Tool:           e.tool,
-		}
-		if query.MaxEventBytes != 0 && len(e.text) > query.MaxEventBytes {
-			decoded.Text, decoded.TextBytes, decoded.TextCut = textPrefix(e.text, query.MaxEventBytes), len(e.text), true
-		}
-		events = append(events, decoded)
+		})
 		return true
 	})
 	if err != nil {
@@ -245,12 +244,12 @@ func (q ReadQuery) noEventError(entry located, unmatched []LineRange, withheld w
 	}
 
 	const rawSearchHint = "'sessions search <pattern> --raw --subagents --id <id>' matches such lines"
+	selected := func(role Role) bool { return selectsRole(q.Roles, role) }
 	reasons := make([]string, 0, len(unmatched))
 	for _, lines := range unmatched {
 		childRoles := rolesOn(lines, withheld.child)
 		otherRoles := rolesOn(lines, withheld.otherRole)
 		scriptRoles := rolesOn(lines, withScriptCalls)
-		selected := func(role Role) bool { return selectsRole(q.Roles, role) }
 		var reason string
 		switch {
 		case slices.ContainsFunc(childRoles, selected):

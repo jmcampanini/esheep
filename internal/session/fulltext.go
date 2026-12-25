@@ -152,19 +152,19 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 // setText records the hit's text, keeping only a copy of its first maxBytes
 // bytes, cut back to a UTF-8 boundary, unless maxBytes is zero.
 func (h *Hit) setText(text string, maxBytes int) {
-	if maxBytes == 0 || len(text) <= maxBytes {
-		h.Text = text
-		return
-	}
-	h.Text, h.TextBytes, h.TextCut = textPrefix(text, maxBytes), len(text), true
+	h.Text, h.TextBytes, h.TextCut = capText(text, maxBytes)
 }
 
-// textPrefix copies the first maxBytes bytes of a longer text, cut back to a
-// UTF-8 boundary.
-func textPrefix(text string, maxBytes int) string {
+// capText returns text whole when it fits maxBytes or maxBytes is zero.
+// Otherwise it returns a copy of the first maxBytes bytes, cut back to a UTF-8
+// boundary, with the size of the whole text and cut set.
+func capText(text string, maxBytes int) (kept string, wholeBytes int, cut bool) {
+	if maxBytes == 0 || len(text) <= maxBytes {
+		return text, 0, false
+	}
 	end := maxBytes
 	for end > 0 && !utf8.RuneStart(text[end]) {
 		end--
 	}
-	return strings.Clone(text[:end])
+	return strings.Clone(text[:end]), len(text), true
 }

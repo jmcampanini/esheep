@@ -264,8 +264,9 @@ func (q RequestQuery) resolve() (SearchQuery, error) {
 	if query.Raw && query.Pattern == nil {
 		return SearchQuery{}, errors.New("--raw requires a pattern")
 	}
-	if others := slices.DeleteFunc(slices.Clone(roles), func(role Role) bool { return role == RoleTool }); toolFilter && len(others) != 0 {
-		return SearchQuery{}, fmt.Errorf("--tool, --arg, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role %s or pass only --role tool", joinRoles(others))
+	otherRoles := slices.DeleteFunc(slices.Clone(roles), func(role Role) bool { return role == RoleTool })
+	if toolFilter && len(otherRoles) != 0 {
+		return SearchQuery{}, fmt.Errorf("--tool, --arg, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role %s or pass only --role tool", joinRoles(otherRoles))
 	}
 	if len(query.Args) != 0 && query.ErrorsOnly {
 		return SearchQuery{}, errors.New("--arg selects tool calls and --errors selects tool results, so they cannot combine")
