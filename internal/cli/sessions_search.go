@@ -41,7 +41,7 @@ pattern is a case-insensitive Go regular expression and is optional when
 --tool, --errors, --sandbox, or --escalation-requested selects events.
 An empty pattern fails with exit 1. Use '.' to select every event that has
 text. A hit carries an excerpt of the event. --full-text adds the event's
-complete text, and 'sessions peek' prints a hit with the events around it.
+recorded text, and 'sessions peek' prints a hit with the events around it.
 
 --id limits which sessions are searched. A pattern or tool filter is still
 required. 'sessions list' with --id locates a session without searching its
@@ -63,13 +63,16 @@ and a cursor that names no remaining position returns an empty page. To see
 more hits from one session, select it with --id and raise --hit-limit.
 Stopping at a limit exits 0.
 
---full-text adds the complete recorded text of every returned hit, the text
-'sessions peek' prints for that event. The page is chosen first and only its
-transcripts are read again, so the limits bound the work. Each hit's text is
-cut at --max-bytes bytes (default 24000) at a UTF-8 boundary. --max-bytes
-requires --full-text and must be at least 1. --all returns every hit's text
-whole and cannot combine with --max-bytes. A raw hit's text is its undecoded
-line. Each returned hit is matched again in that second read and reported
+--full-text adds each returned hit's recorded text, the text 'sessions peek'
+prints for that event. A raw hit's text is its undecoded line. --max-bytes N
+caps each hit's text at N bytes, cutting at a UTF-8 boundary. It requires
+--full-text and N must be at least 1. Paged results default to 24000 bytes
+per hit. With --all there is no cap unless you pass --max-bytes.
+Matching and excerpts use the whole text, so the match can fall beyond the
+returned prefix.
+
+Only transcripts on the selected page are read again for --full-text.
+Each returned hit is matched again in that second read and reported
 as it is then. The first read alone decides --since and --until membership
 and whether embedded child events are included. When a returned hit is no
 longer a match on its line, that session is reported as a transcript-read
@@ -227,6 +230,7 @@ and shows origin and recorded call IDs.`,
   esheep sessions search --errors --since 7d --json
   esheep sessions search --sandbox outside --escalation-requested --json
   esheep sessions search . --role user --hit-limit 1 --full-text --json
+  esheep sessions search . --role user --all --full-text --max-bytes 3000 --json
   esheep sessions search 'mise run' --harness codex --script-calls`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
@@ -289,17 +293,17 @@ and shows origin and recorded call IDs.`,
 		},
 	}
 	registerSessionFilterFlags(command, &filterFlags)
-	command.Flags().BoolVar(&all, "all", false, "return every matching session and hit")
+	command.Flags().BoolVar(&all, "all", false, "return every matching session and hit, with no default cap on --full-text")
 	command.Flags().StringVar(&cursor, "cursor", "", "return the sessions after the page that printed this cursor")
 	command.Flags().BoolVar(&escalationRequested, "escalation-requested", false, "select explicit requests for additional access (false disables this filter)")
 	command.Flags().StringVar(&sandbox, "sandbox", "", "filter command execution (inside, outside, unknown)")
 	command.Flags().BoolVar(&errorsOnly, "errors", false, "keep only tool results flagged as failures")
 	command.Flags().BoolVar(&fromEnd, "from-end", false, "keep each session's last --hit-limit hits instead of its first")
-	command.Flags().BoolVar(&fullText, "full-text", false, "add each returned hit's complete recorded text")
+	command.Flags().BoolVar(&fullText, "full-text", false, "add each returned hit's recorded text")
 	command.Flags().IntVar(&hitLimit, "hit-limit", session.DefaultHitLimit, "return at most this many hits per session")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "emit one JSON document")
 	command.Flags().IntVar(&limit, "limit", session.DefaultLimit, "return at most this many sessions")
-	command.Flags().IntVar(&maxBytes, "max-bytes", session.DefaultTextBytes, "cut each hit's --full-text text at this many bytes")
+	command.Flags().IntVar(&maxBytes, "max-bytes", session.DefaultTextBytes, "cap each hit's recorded text in bytes (requires --full-text)")
 	command.Flags().BoolVar(&raw, "raw", false, "match the pattern against undecoded transcript lines")
 	command.Flags().StringVar(&role, "role", "", "limit to events by role (user, assistant, tool)")
 	command.Flags().BoolVar(&scriptCalls, "script-calls", false, "also decode the commands and MCP calls a Codex script ran without failing")

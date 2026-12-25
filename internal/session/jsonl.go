@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -28,9 +30,8 @@ func isZstdTranscript(path string) bool {
 
 // forEachLine streams a transcript file line by line, calling visit with
 // 1-based line numbers until it returns false or the file ends. Lines can be
-// arbitrarily long; the trailing newline is trimmed. A Zstandard-compressed
-// transcript is decompressed while streaming, so line numbers address the
-// decompressed content and memory stays bounded by the frame's window.
+// arbitrarily long; the trailing newline is trimmed. The bytes are valid only
+// during the call to visit. Zstandard line numbers address decompressed content.
 func forEachLine(path string, visit func(line int, data []byte) bool) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -75,14 +76,30 @@ func readZstdLines(file io.Reader, size int64, visit func(int, []byte) bool) err
 
 func readLines(input io.Reader, visit func(int, []byte) bool) error {
 	reader := bufio.NewReaderSize(input, 64*1024)
-	line := 0
-	for {
-		data, err := reader.ReadBytes('\n')
-		if len(data) > 0 {
-			line++
-			if !visit(line, bytes.TrimRight(data, "\r\n")) {
-				return nil
+	var scratch []byte
+	for line := 1; ; line++ {
+		data, err := reader.ReadSlice('\n')
+		var chunks [][]byte
+		for err == bufio.ErrBufferFull { //nolint:errorlint // A wrapped error is an input failure.
+			if scratch == nil {
+				scratch = make([]byte, 0, 2*reader.Size())
 			}
+			scratch = append(scratch, data...)
+			if len(scratch) == cap(scratch) {
+				chunks = append(chunks, scratch)
+				scratch = nil
+			}
+			data, err = reader.ReadSlice('\n')
+		}
+		if len(scratch) > 0 {
+			data = append(scratch, data...)
+			scratch = scratch[:0]
+		}
+		if len(chunks) > 0 {
+			data = bytes.Join(append(chunks, data), nil)
+		}
+		if len(data) > 0 && !visit(line, slices.Clip(bytes.TrimRight(data, "\r\n"))) {
+			return nil
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -167,27 +184,72 @@ func walkJSONLTranscripts(root string, rules walkRules) ([]transcript, []Diagnos
 	return transcripts, diagnostics
 }
 
-// flattenText extracts human-readable text from a value that is either a
+// decodeRecord keeps v1 field matching and merging but validates while decoding.
+// On error the caller must discard the partially decoded value.
+func decodeRecord(data []byte, dst any) error {
+	return jsonv2.Unmarshal(data, dst, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
+}
+
+// A mistyped message or block invalidates just its enclosing object or
+// array. Finish that value so syntax errors still reach the record decoder.
+func decodeNested[T any](dec *jsontext.Decoder, kind jsontext.Kind, dst *T) error {
+	var zero T
+	*dst = zero
+	if dec.PeekKind() != kind {
+		return dec.SkipValue()
+	}
+	depth := dec.StackDepth()
+	if err := jsonv2.UnmarshalDecode(dec, dst); err != nil {
+		if _, ok := errors.AsType[*jsonv2.SemanticError](err); !ok {
+			return err
+		}
+		*dst = zero
+		for dec.StackDepth() > depth {
+			if _, err := dec.ReadToken(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type messageField[T any] struct {
+	value T
+}
+
+func (m *messageField[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	return decodeNested(dec, '{', &m.value)
+}
+
+type textOrBlocks[T any] struct {
+	occurrences int
+	text        string
+	blocks      []T
+}
+
+func (c *textOrBlocks[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	*c = textOrBlocks[T]{occurrences: c.occurrences + 1}
+	if dec.PeekKind() == '"' {
+		return jsonv2.UnmarshalDecode(dec, &c.text)
+	}
+	return decodeNested(dec, '[', &c.blocks)
+}
+
+type textBlock struct {
+	Text *string `json:"text"`
+	Type string  `json:"type"`
+}
+
+// flattenText extracts human-readable text from content that is either a
 // JSON string or an array of content blocks carrying "text" fields. It also
 // returns the distinct types of the blocks that carry no text field.
-func flattenText(raw json.RawMessage) (string, []string) {
-	if len(raw) == 0 {
-		return "", nil
+func flattenText(content textOrBlocks[textBlock]) (string, []string) {
+	if len(content.blocks) == 0 {
+		return content.text, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text, nil
-	}
-	var blocks []struct {
-		Text *string `json:"text"`
-		Type string  `json:"type"`
-	}
-	if json.Unmarshal(raw, &blocks) != nil {
-		return "", nil
-	}
-	parts := make([]string, 0, len(blocks))
+	parts := make([]string, 0, len(content.blocks))
 	var textless []string
-	for _, block := range blocks {
+	for _, block := range content.blocks {
 		switch {
 		case block.Text == nil:
 			textless = appendDistinctType(textless, block.Type)
