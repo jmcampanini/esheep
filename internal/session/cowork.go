@@ -60,14 +60,14 @@ func (a coworkAdapter) meta(t transcript, ids idFilter) describedSession {
 	decoder := coworkDecoder{calls: make(map[string]claudeCalls)}
 	meta.err = forEachLine(t.path, func(line int, data []byte) bool {
 		var envelope coworkEnvelope
-		if json.Unmarshal(data, &envelope) != nil {
+		if decodeRecord(data, &envelope) != nil {
 			return true
 		}
 		base := envelope.event(line)
 		if meta.session.StartedAt.IsZero() {
 			meta.session.StartedAt = base.timestamp
 		}
-		decoder.decode(envelope, base, func(event) bool { meta.eligible = true; return false })
+		decoder.decode(data, envelope, base, func(event) bool { meta.eligible = true; return false })
 		return !meta.eligible || meta.session.StartedAt.IsZero()
 	})
 	return meta
@@ -123,15 +123,10 @@ func readCoworkCompanion(path string, info os.FileInfo) ([]byte, error) {
 }
 
 type coworkEnvelope struct {
-	claudeOriginMetadata
-	Sandboxed       json.RawMessage `json:"sandboxed"`
-	AuditTimestamp  string          `json:"_audit_timestamp"`
-	IsMeta          bool            `json:"isMeta"`
-	IsSynthetic     bool            `json:"isSynthetic"`
-	Message         json.RawMessage `json:"message"`
-	ParentToolUseID string          `json:"parent_tool_use_id"`
-	Timestamp       string          `json:"timestamp"`
-	Type            string          `json:"type"`
+	claudeEnvelope
+	AuditTimestamp  string `json:"_audit_timestamp"`
+	IsSynthetic     bool   `json:"isSynthetic"`
+	ParentToolUseID string `json:"parent_tool_use_id"`
 }
 
 func (e coworkEnvelope) event(line int) event {
@@ -146,7 +141,7 @@ type coworkDecoder struct {
 	calls map[string]claudeCalls
 }
 
-func (d *coworkDecoder) decode(envelope coworkEnvelope, base event, visit func(event) bool) bool {
+func (d *coworkDecoder) decode(data []byte, envelope coworkEnvelope, base event, visit func(event) bool) bool {
 	if envelope.Type != "user" && envelope.Type != "assistant" {
 		return true
 	}
@@ -155,14 +150,8 @@ func (d *coworkDecoder) decode(envelope coworkEnvelope, base event, visit func(e
 		calls = make(claudeCalls)
 		d.calls[envelope.ParentToolUseID] = calls
 	}
-	switch envelope.Type {
-	case "user":
-		base.origin = envelope.eventOrigin()
-		return claudeUserEvents(envelope.Message, envelope.IsMeta || envelope.IsSynthetic, envelope.Sandboxed, base, calls, visit)
-	case "assistant":
-		return claudeAssistantEvents(envelope.Message, base, calls, visit)
-	}
-	return true
+	envelope.IsMeta = envelope.IsMeta || envelope.IsSynthetic
+	return envelope.events(data, base, calls, visit)
 }
 
 func (coworkAdapter) scan(path string, visit func(event) bool) (int, error) {
@@ -170,11 +159,11 @@ func (coworkAdapter) scan(path string, visit func(event) bool) (int, error) {
 	decoder := coworkDecoder{calls: make(map[string]claudeCalls)}
 	err := forEachLine(path, func(line int, data []byte) bool {
 		var envelope coworkEnvelope
-		if json.Unmarshal(data, &envelope) != nil {
+		if decodeRecord(data, &envelope) != nil {
 			malformed++
 			return true
 		}
-		return decoder.decode(envelope, envelope.event(line), visit)
+		return decoder.decode(data, envelope, envelope.event(line), visit)
 	})
 	return malformed, err
 }

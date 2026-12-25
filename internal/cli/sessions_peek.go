@@ -48,8 +48,8 @@ that cannot be parsed. 'sessions search <pattern> --raw --subagents --id
 <id>' matches lines that are not decoded events.
 
 A peek returns at most --max-bytes bytes of events (default 24000),
-counting each returned event as its compact JSON encoding. The indented
-JSON document and the session object add to that; text output is smaller.
+counting each returned event as its compact JSON encoding. The rest of the
+JSON document and any indentation do not count toward the cap.
 Events on the --line lines are admitted first, in transcript order and a
 whole line at a time, until a line's events do not fit. The first line is
 always returned: when its events exceed the cap, their text is cut as far as

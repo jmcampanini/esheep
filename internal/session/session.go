@@ -311,6 +311,8 @@ type SearchQuery struct {
 	Role                Role
 	ScriptCalls         bool
 	Tool                string
+
+	prefixes *prefixFilter
 }
 
 // ParseSince interprets a lower bound as a day count
@@ -456,6 +458,9 @@ func qualifiesInPeriod(entry located, filter Filter) periodScan {
 func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) SearchReport {
 	sessions, sources, diagnostics, complete := collect(ctx, roots, filter, query.ScriptCalls)
 	report := SearchReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), Sources: sources}
+	if !query.Raw && query.Pattern != nil {
+		query.prefixes = newPrefixFilter(query.Pattern)
+	}
 
 	results := parallelMap(ctx, sessions, func(entry located) scanResult {
 		return scanSession(entry, filter, query)
@@ -586,7 +591,7 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 	}
 	var loc []int
 	if query.Pattern != nil {
-		loc = query.Pattern.FindStringIndex(e.text)
+		loc = query.prefixes.findIndex(query.Pattern, e.text)
 		if loc == nil {
 			return Hit{}, false
 		}
@@ -625,6 +630,8 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 	var sources []Source
 	seen := make(map[fileIdentity]struct{})
 	seenRoots := make(map[string]struct{})
+	const clockSkewMargin = 24 * time.Hour
+	mtimeCutoff := filter.Since.Add(-clockSkewMargin)
 	for _, root := range selectedRoots {
 		if filter.ArchiveState == ArchiveArchived && root.harness != HarnessCodex && root.archiveState == ArchiveActive {
 			continue
@@ -659,6 +666,9 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 				continue
 			}
 			if excluded && len(filter.IDs) == 0 {
+				continue
+			}
+			if !filter.Since.IsZero() && t.modTime.Before(mtimeCutoff) {
 				continue
 			}
 			kept = append(kept, t)

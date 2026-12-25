@@ -2,7 +2,6 @@ package ui
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
@@ -226,7 +225,29 @@ func TestWriteSessionListRendersPlaceholdersAndTimes(t *testing.T) {
 	}
 }
 
-func TestJSONWritersEmitPayloadDocuments(t *testing.T) {
+func TestTablePadsOnlyBetweenColumns(t *testing.T) {
+	t.Parallel()
+	headers := []string{"NAME", "PATH"}
+	rows := [][]string{{"東京駅", "/a  b  "}, {"x", "/longer/path"}}
+	for _, test := range []struct {
+		color  bool
+		header string
+	}{
+		{false, " NAME    PATH\n"},
+		{true, " \x1b[1;38;5;63mNAME\x1b[m    \x1b[1;38;5;63mPATH\x1b[m\n"},
+	} {
+		var output bytes.Buffer
+		if err := writeTable(&output, headers, rows, test.color); err != nil {
+			t.Fatal(err)
+		}
+		want := test.header + " 東京駅  /a  b  \n x       /longer/path\n"
+		if got := output.String(); got != want {
+			t.Errorf("color=%t: table = %q, want %q", test.color, got, want)
+		}
+	}
+}
+
+func TestJSONWritersEmitCompactDocumentsOffTerminal(t *testing.T) {
 	t.Parallel()
 	sessionDiagnostics := []session.Diagnostic{{Code: "walk", Message: "permission denied"}}
 	for _, test := range []struct {
@@ -240,8 +261,8 @@ func TestJSONWritersEmitPayloadDocuments(t *testing.T) {
 		{name: "sessions search", want: `{"complete":false,"has_more":false,"matched_hits":0,"matched_sessions":0,"next_cursor":null,"period":{"since":null,"until":null},"remaining_sessions":0,"sessions":[],"sources":[]}`, write: func(output *bytes.Buffer) error {
 			return WriteSessionSearchJSON(output, session.SearchReport{Diagnostics: sessionDiagnostics})
 		}},
-		{name: "sessions peek", want: `{"complete":false,"events":[],"next_line":null,"omitted_events":0,"session":{"archived":false,"harness":"pi","id":"abc","modified_at":"0001-01-01T00:00:00Z","origin":{"kind":""},"path":"/t.jsonl","projects":null,"subagent":false},"total_events":0}`, write: func(output *bytes.Buffer) error {
-			return WriteSessionPeekJSON(output, session.PeekReport{Diagnostics: sessionDiagnostics, Session: session.Session{Harness: session.HarnessPi, ID: "abc", Path: "/t.jsonl"}})
+		{name: "sessions peek", want: `{"complete":false,"events":[],"next_line":null,"omitted_events":0,"session":{"archived":false,"harness":"pi","id":"abc","modified_at":"0001-01-01T00:00:00Z","origin":{"kind":""},"path":"/t.jsonl","projects":null,"subagent":false,"title":"  雪  <x>&\t\"a\"\n "},"total_events":0}`, write: func(output *bytes.Buffer) error {
+			return WriteSessionPeekJSON(output, session.PeekReport{Diagnostics: sessionDiagnostics, Session: session.Session{Harness: session.HarnessPi, ID: "abc", Path: "/t.jsonl", Title: "  雪  <x>&\t\"a\"\n "}})
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -252,15 +273,8 @@ func TestJSONWritersEmitPayloadDocuments(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var got, want any
-			if err := json.Unmarshal(output.Bytes(), &got); err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal([]byte(test.want), &want); err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("JSON = %s, want %s", output.String(), test.want)
+			if got, want := output.String(), test.want+"\n"; got != want {
+				t.Errorf("JSON = %q, want %q", got, want)
 			}
 		})
 	}
@@ -286,13 +300,8 @@ func TestSearchJSONPreservesRawTextAndEvidenceOrder(t *testing.T) {
 		`"origin":{"evidence":{"a":"first","z":"last"},"kind":""},"path":"","projects":null,"subagent":false,` +
 		`"hits":[{"excerpt":"","kind":"raw","line":0,"origin":{"kind":""},"role":"","text":"<&>�\u0000\n\"\u2028\u2029"}],` +
 		`"matched_hits":0,"omitted_hits":0}],"sources":[]}`
-	var want bytes.Buffer
-	if err := json.Indent(&want, []byte(document), "", "  "); err != nil {
-		t.Fatal(err)
-	}
-	want.WriteByte('\n')
-	if !bytes.Equal(output.Bytes(), want.Bytes()) {
-		t.Errorf("JSON = %q, want %q", output.Bytes(), want.Bytes())
+	if got, want := output.String(), document+"\n"; got != want {
+		t.Errorf("JSON = %q, want %q", got, want)
 	}
 }
 

@@ -174,6 +174,42 @@ func TestCompressedCodexRolloutsHonorFilters(t *testing.T) {
 	}
 }
 
+func TestSinceSkipsBackdatedRolloutsBeforeReadingIDs(t *testing.T) {
+	root := t.TempDir()
+	roots := Roots{CodexSessions: root}
+	modified := time.Date(2026, 10, 2, 11, 59, 59, 0, time.UTC)
+	writeCompressedTranscript(t, filepath.Join(root, "main.jsonl.zst"), modified, compressedRollout...)
+	writeFile(t, filepath.Join(root, "broken.jsonl.zst"), modified, []byte("not zstd"))
+	query := SearchQuery{Pattern: regexp.MustCompile("compressed-session-probe")}
+	filter := Filter{
+		Harnesses: []Harness{HarnessCodex},
+		IDs:       []string{"11111111-1111-4111-8111-111111111111"},
+		Since:     time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC),
+	}
+
+	list := List(t.Context(), roots, filter)
+	search := Search(t.Context(), roots, filter, query)
+	if !list.Complete || len(list.Sessions) != 0 || len(list.Diagnostics) != 0 {
+		t.Errorf("List = %+v, want a complete empty inventory without diagnostics", list)
+	}
+	if !search.Complete || len(search.Sessions) != 0 || len(search.Diagnostics) != 0 {
+		t.Errorf("Search = %+v, want a complete empty search without diagnostics", search)
+	}
+	if !slices.Equal(search.Sources, []Source{{Harness: HarnessCodex, Path: root, Status: SourceSearched}}) {
+		t.Errorf("sources = %+v, want a searched root with no matches", search.Sources)
+	}
+
+	filter.Since = time.Time{}
+	for _, until := range []time.Time{{}, time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)} {
+		filter.Until = until
+		list := List(t.Context(), roots, filter)
+		search := Search(t.Context(), roots, filter, query)
+		if list.Complete || len(list.Sessions) != 1 || search.Complete || search.MatchedHits != 1 {
+			t.Errorf("until %v: List = %+v, Search = %+v, want the intact rollout and an incomplete scan", until, list, search)
+		}
+	}
+}
+
 func TestCompressedAndPlainCopiesOfOneRolloutRemainSeparate(t *testing.T) {
 	base := t.TempDir()
 	roots := Roots{CodexSessions: filepath.Join(base, "sessions")}

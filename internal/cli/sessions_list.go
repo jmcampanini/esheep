@@ -21,8 +21,8 @@ the current title. Codex and Work transcripts are read in full to collect
 workspace roots across saved turns. Cowork audits are read until a supported
 conversation event and a start time are found, or the end of the file. A
 session whose harness recorded no origin is also read up to its first user
-message. With a period, each candidate transcript is also scanned until its
-first event in the period or the end of the file.
+message. With a period, list also scans each transcript that passes the
+file filters until its first event in the period or the end of the file.
 
 Each row carries the harness, session ID, recorded start time (or file
 modification time when unavailable), archive state, origin, project
