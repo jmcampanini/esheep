@@ -117,7 +117,7 @@ func piMessageEvents(message piMessage, base event, visit func(event) bool) bool
 			case "toolCall":
 				e := base
 				e.callID, e.kind, e.origin = block.ID, KindToolCall, EventOrigin{Kind: EventOriginAgent}
-				e.role, e.tool, e.text = RoleTool, block.Name, compactJSON(block.Arguments)
+				e.role, e.tool, e.text, e.structured = RoleTool, block.Name, compactJSON(block.Arguments), true
 				if !visit(e) {
 					return false
 				}

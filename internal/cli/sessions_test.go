@@ -484,6 +484,8 @@ func TestSessionsInvalidValuesFailBeforeConfiguration(t *testing.T) {
 		{name: "carriage return in ID", args: []string{"sessions", "search", "needle", "--id", "first\rsecond"}},
 		{name: "raw with structural filter", args: []string{"sessions", "search", "x", "--raw", "--tool", "Bash"}},
 		{name: "non-tool role with tool filter", args: []string{"sessions", "search", "x", "--role", "user", "--tool", "Bash"}},
+		{name: "malformed argument filter", args: []string{"sessions", "search", "--arg", "skill"}},
+		{name: "argument filter with errors", args: []string{"sessions", "search", "--arg", "skill=pr-loop", "--errors"}},
 		{name: "unknown role", args: []string{"sessions", "search", "x", "--role", "system"}},
 		{name: "unknown harness", args: []string{"sessions", "list", "--harness", "emacs"}},
 		{name: "reversed period", args: []string{"sessions", "list", "--since", "2026-09-21", "--until", "2026-09-14"}},

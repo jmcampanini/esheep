@@ -23,8 +23,10 @@ type RequestFilter struct {
 }
 
 // RequestQuery is the unvalidated form of SearchQuery. Pattern is the user's
-// regular expression source before case folding is applied.
+// regular expression source before case folding is applied, and Args holds
+// PATH=VALUE filters.
 type RequestQuery struct {
+	Args                []string
 	Errors              bool
 	EscalationRequested bool
 	Sandbox             string
@@ -233,19 +235,29 @@ func (q RequestQuery) resolve() (SearchQuery, error) {
 		}
 		query.Pattern = pattern
 	}
+	for _, value := range q.Args {
+		arg, err := ParseArgFilter(value)
+		if err != nil {
+			return SearchQuery{}, fmt.Errorf("--arg %q: %w", value, err)
+		}
+		query.Args = append(query.Args, arg)
+	}
 
-	toolFilter := query.Tool != "" || query.ErrorsOnly || query.Sandbox != "" || query.EscalationRequested
+	toolFilter := query.Tool != "" || len(query.Args) != 0 || query.ErrorsOnly || query.Sandbox != "" || query.EscalationRequested
 	if query.Pattern == nil && !toolFilter {
-		return SearchQuery{}, errors.New("search requires a pattern, --tool, --errors, --sandbox, or --escalation-requested")
+		return SearchQuery{}, errors.New("search requires a pattern, --tool, --arg, --errors, --sandbox, or --escalation-requested")
 	}
 	if query.Raw && (query.Role != "" || toolFilter || query.ScriptCalls) {
-		return SearchQuery{}, errors.New("--raw cannot combine with --role, --tool, --errors, --sandbox, --escalation-requested, or --script-calls")
+		return SearchQuery{}, errors.New("--raw cannot combine with --role, --tool, --arg, --errors, --sandbox, --escalation-requested, or --script-calls")
 	}
 	if query.Raw && query.Pattern == nil {
 		return SearchQuery{}, errors.New("--raw requires a pattern")
 	}
 	if query.Role != "" && query.Role != RoleTool && toolFilter {
-		return SearchQuery{}, fmt.Errorf("--tool, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role %s or pass --role tool", query.Role)
+		return SearchQuery{}, fmt.Errorf("--tool, --arg, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role %s or pass --role tool", query.Role)
+	}
+	if len(query.Args) != 0 && query.ErrorsOnly {
+		return SearchQuery{}, errors.New("--arg selects tool calls and --errors selects tool results, so they cannot combine")
 	}
 	return query, nil
 }

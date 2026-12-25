@@ -320,9 +320,9 @@ func (d *codexDecoder) codexResponseEvents(raw json.RawMessage, base event, visi
 	case "function_call", "custom_tool_call":
 		base.callID, base.kind, base.origin = payload.CallID, KindToolCall, EventOrigin{Kind: EventOriginAgent}
 		base.role, base.tool = RoleTool, payload.Name
-		base.text = payload.Arguments
+		base.text, base.structured = payload.Arguments, payload.Type == "function_call"
 		if base.text == "" {
-			base.text = payload.Input
+			base.text, base.structured = payload.Input, false
 		}
 		base.sandbox = codexSandbox(payload.Name, base.text, d.turnPolicy(payload.TurnID))
 		if payload.CallID != "" {
@@ -428,7 +428,7 @@ func codexItemEvents(item codexItem, startedAtMS, completedAtMS int64, scriptCal
 	}
 
 	call.callID, call.kind, call.origin = item.ID, KindToolCall, EventOrigin{Kind: EventOriginAgent}
-	call.role, call.tool = RoleTool, item.Tool
+	call.role, call.tool, call.structured = RoleTool, item.Tool, true
 	if startedAtMS > 0 {
 		call.timestamp = time.UnixMilli(startedAtMS).UTC()
 	}
