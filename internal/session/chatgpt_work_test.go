@@ -97,7 +97,7 @@ func TestSharedCodexStorageClassifiesAndFiltersProducers(t *testing.T) {
 		}
 	}
 
-	headerless := Search(context.Background(), roots, Filter{Harnesses: []Harness{HarnessCodex}}, SearchQuery{Role: RoleUser, Pattern: regexp.MustCompile("migration")})
+	headerless := Search(context.Background(), roots, Filter{Harnesses: []Harness{HarnessCodex}}, SearchQuery{Roles: []Role{RoleUser}, Pattern: regexp.MustCompile("migration")})
 	if len(headerless.Sessions) != 1 || headerless.Sessions[0].ID != "headerless" || headerless.Sessions[0].Hits[0].Line != 1 {
 		t.Fatalf("headerless search = %+v", headerless)
 	}
@@ -171,8 +171,8 @@ func TestWorkSearchPreservesProvenanceToolsAndTranscriptLines(t *testing.T) {
 		query SearchQuery
 	}{
 		{name: "all", lines: []int{2, 4, 5, 6, 7, 8, 9}, query: SearchQuery{Pattern: regexp.MustCompile("migration")}},
-		{name: "user", lines: []int{2}, query: SearchQuery{Role: RoleUser}},
-		{name: "assistant", lines: []int{4}, query: SearchQuery{Role: RoleAssistant}},
+		{name: "user", lines: []int{2}, query: SearchQuery{Roles: []Role{RoleUser}}},
+		{name: "assistant", lines: []int{4}, query: SearchQuery{Roles: []Role{RoleAssistant}}},
 		{name: "shell", lines: []int{5, 6}, query: SearchQuery{Tool: "shell"}},
 		{name: "custom tool", lines: []int{7, 8}, query: SearchQuery{Tool: "apply_patch"}},
 		{name: "errors", lines: []int{9}, query: SearchQuery{ErrorsOnly: true}},

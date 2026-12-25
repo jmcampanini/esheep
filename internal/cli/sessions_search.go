@@ -25,7 +25,7 @@ func newSessionsSearchCommand(load configLoader, operations commandOperations) *
 	var limit int
 	var maxBytes int
 	var raw bool
-	var role string
+	var roles []string
 	var scriptCalls bool
 	var tool string
 	command := &cobra.Command{
@@ -42,7 +42,7 @@ pattern is a case-insensitive Go regular expression and is optional when
 --tool, --arg, --errors, --sandbox, or --escalation-requested selects events.
 An empty pattern fails with exit 1. Use '.' to select every event that has
 text to match. A hit carries an excerpt of the event. --full-text adds the
-event's recorded text, and 'sessions peek' prints a hit with the events
+event's recorded text, and 'sessions read' prints a hit with the events
 around it.
 
 In a tool call with structured arguments, the pattern is matched against each
@@ -75,7 +75,7 @@ and a cursor that names no remaining position returns an empty page. To see
 more hits from one session, select it with --id and raise --hit-limit.
 Stopping at a limit exits 0.
 
---full-text adds each returned hit's recorded text, the text 'sessions peek'
+--full-text adds each returned hit's recorded text, the text 'sessions read'
 prints for that event. A raw hit's text is its undecoded line. --max-bytes N
 caps each hit's text at N bytes, cutting at a UTF-8 boundary. It requires
 --full-text and N must be at least 1. Paged results default to 24000 bytes
@@ -109,12 +109,13 @@ which sessions a search left out. A page holds --limit sessions, so raise
   esheep sessions search . --role assistant --hit-limit 1 --from-end \
     --full-text --limit 1000 --json
 
---role limits matching to user, assistant, or tool events. --tool limits to
-calls of and results from one tool. --errors keeps only tool results whose
-grammar flags a failure. All tool filters require role tool when --role is
-given. --raw matches undecoded lines and cannot combine with --role,
---tool, --arg, --errors, --sandbox, --escalation-requested, --script-calls,
---since, or --until.
+--role limits matching to user, assistant, or tool events. Repeat the flag or
+separate roles with commas to match events of any of them; hits keep
+transcript order. --tool limits to calls of and results from one tool.
+--errors keeps only tool results whose grammar flags a failure. With a tool
+filter, tool is the only role --role accepts. --raw matches undecoded lines
+and cannot combine with --role, --tool, --arg, --errors, --sandbox,
+--escalation-requested, --script-calls, --since, or --until.
 
 --arg PATH=VALUE selects tool calls, never results, whose structured arguments
 hold exactly VALUE at PATH. The comparison is case-sensitive and by text, so
@@ -280,9 +281,12 @@ and shows origin and recorded call IDs.`,
 			if command.Flags().Changed("sandbox") && sandbox == "" {
 				return errors.New("--sandbox must be inside, outside, or unknown")
 			}
+			if err := requireListValue(command, "role", roles); err != nil {
+				return err
+			}
 			requestQuery := session.RequestQuery{
 				Args: argFilters, Errors: errorsOnly, EscalationRequested: escalationRequested, Sandbox: sandbox,
-				Pattern: strings.Join(args, ""), Raw: raw, Role: role, ScriptCalls: scriptCalls, Tool: tool,
+				Pattern: strings.Join(args, ""), Raw: raw, Roles: roles, ScriptCalls: scriptCalls, Tool: tool,
 			}
 			filter, query, err := session.ResolveSearch(requestFilter, requestQuery)
 			if err != nil {
@@ -348,7 +352,7 @@ and shows origin and recorded call IDs.`,
 	command.Flags().IntVar(&limit, "limit", session.DefaultLimit, "return at most this many sessions")
 	command.Flags().IntVar(&maxBytes, "max-bytes", session.DefaultTextBytes, "cap each hit's recorded text in bytes (requires --full-text)")
 	command.Flags().BoolVar(&raw, "raw", false, "match the pattern against undecoded transcript lines")
-	command.Flags().StringVar(&role, "role", "", "limit to events by role (user, assistant, tool)")
+	command.Flags().StringSliceVar(&roles, "role", nil, "limit to events of any given role (user, assistant, tool); repeatable or comma-separated")
 	command.Flags().BoolVar(&scriptCalls, "script-calls", false, "also decode the commands and MCP calls a Codex script ran without failing")
 	command.Flags().StringVar(&tool, "tool", "", "limit to calls of and results from one tool")
 	return command

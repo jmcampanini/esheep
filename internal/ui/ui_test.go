@@ -63,11 +63,11 @@ func TestSearchDisplaysKindsOriginsAndRelationships(t *testing.T) {
 	}
 }
 
-func TestPeekTextKeepsEventLinesAndReportsWhatIsNotShown(t *testing.T) {
+func TestReadTextKeepsEventLinesAndReportsWhatIsNotShown(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 8, 20, 10, 0, 5, 0, time.Local)
 	nextLine := 31
-	report := session.PeekReport{
+	report := session.ReadReport{
 		Session:       session.Session{Harness: session.HarnessClaude, Path: "/roots/claude/p/abc.jsonl", Projects: []string{"/proj"}, StartedAt: at, Origin: session.Origin{Kind: session.OriginUnknown}},
 		TotalEvents:   9,
 		OmittedEvents: 1,
@@ -81,7 +81,7 @@ func TestPeekTextKeepsEventLinesAndReportsWhatIsNotShown(t *testing.T) {
 	}
 	var output bytes.Buffer
 
-	if err := WriteSessionPeek(&output, report); err != nil {
+	if err := WriteSessionRead(&output, report); err != nil {
 		t.Fatal(err)
 	}
 
@@ -105,11 +105,11 @@ func TestPeekTextKeepsEventLinesAndReportsWhatIsNotShown(t *testing.T) {
 		"    (text cut: 4 of 4000 bytes shown)",
 		"  (1 event not shown)",
 		"",
-		"1 selected event left out by the size cap; raise --max-bytes, resume at --line 31, or pass --all.",
+		"1 selected event left out by the size cap; raise --max-bytes, resume at line 31 (--line 31- reads on to the end), or pass --all.",
 		"",
 	}, "\n")
 	if output.String() != want {
-		t.Errorf("WriteSessionPeek() =\n%s\nwant\n%s", output.String(), want)
+		t.Errorf("WriteSessionRead() =\n%s\nwant\n%s", output.String(), want)
 	}
 }
 
@@ -261,8 +261,8 @@ func TestJSONWritersEmitCompactDocumentsOffTerminal(t *testing.T) {
 		{name: "sessions search", want: `{"complete":false,"has_more":false,"matched_hits":0,"matched_sessions":0,"next_cursor":null,"period":{"since":null,"until":null},"remaining_sessions":0,"sessions":[],"sources":[]}`, write: func(output *bytes.Buffer) error {
 			return WriteSessionSearchJSON(output, session.SearchReport{Diagnostics: sessionDiagnostics})
 		}},
-		{name: "sessions peek", want: `{"complete":false,"events":[],"next_line":null,"omitted_events":0,"session":{"archived":false,"harness":"pi","id":"abc","modified_at":"0001-01-01T00:00:00Z","origin":{"kind":""},"path":"/t.jsonl","projects":null,"subagent":false,"title":"  雪  <x>&\t\"a\"\n "},"total_events":0}`, write: func(output *bytes.Buffer) error {
-			return WriteSessionPeekJSON(output, session.PeekReport{Diagnostics: sessionDiagnostics, Session: session.Session{Harness: session.HarnessPi, ID: "abc", Path: "/t.jsonl", Title: "  雪  <x>&\t\"a\"\n "}})
+		{name: "sessions read", want: `{"complete":false,"events":[],"next_line":null,"omitted_events":0,"session":{"archived":false,"harness":"pi","id":"abc","modified_at":"0001-01-01T00:00:00Z","origin":{"kind":""},"path":"/t.jsonl","projects":null,"subagent":false,"title":"  雪  <x>&\t\"a\"\n "},"total_events":0}`, write: func(output *bytes.Buffer) error {
+			return WriteSessionReadJSON(output, session.ReadReport{Diagnostics: sessionDiagnostics, Session: session.Session{Harness: session.HarnessPi, ID: "abc", Path: "/t.jsonl", Title: "  雪  <x>&\t\"a\"\n "}})
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

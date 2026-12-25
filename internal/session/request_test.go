@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ func TestResolveSearchResolvesFilterAndQuery(t *testing.T) {
 		Since:        &since,
 		Subagents:    true,
 	}
-	requestQuery := RequestQuery{Pattern: `time(out)?\b`, Role: "tool", Tool: "Bash"}
+	requestQuery := RequestQuery{Pattern: `time(out)?\b`, Roles: []string{"tool"}, Tool: "Bash"}
 
 	filter, query, err := ResolveSearch(requestFilter, requestQuery)
 
@@ -35,7 +36,7 @@ func TestResolveSearchResolvesFilterAndQuery(t *testing.T) {
 	if !filter.Since.Equal(since) || !filter.Until.IsZero() {
 		t.Errorf("since = %v, until = %v", filter.Since, filter.Until)
 	}
-	if query.Pattern == nil || !query.Pattern.MatchString("TIMEOUT reached") || query.Role != RoleTool || query.Tool != "Bash" {
+	if query.Pattern == nil || !query.Pattern.MatchString("TIMEOUT reached") || !slices.Equal(query.Roles, []Role{RoleTool}) || query.Tool != "Bash" {
 		t.Errorf("query = %+v", query)
 	}
 }
@@ -70,12 +71,14 @@ func TestRequestResolveRejectsInvalidRequests(t *testing.T) {
 		{name: "empty ID", filter: RequestFilter{ArchiveState: "all", IDs: []string{"one", ""}}, list: true, want: "--id must not contain empty IDs"},
 		{name: "empty excluded ID", filter: RequestFilter{ArchiveState: "all", ExcludeIDs: []string{"one", ""}}, list: true, want: "--exclude-id must not contain empty IDs"},
 		{name: "search without criteria", filter: RequestFilter{ArchiveState: "all"}, want: "search requires a pattern, --tool, --arg, --errors, --sandbox, or --escalation-requested"},
-		{name: "unknown role", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Role: "system"}, want: "unknown role"},
+		{name: "unknown role", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Roles: []string{"system"}}, want: "unknown role"},
 		{name: "bad pattern", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "(unclosed"}, want: "invalid pattern"},
 		{name: "raw with structural filter", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Raw: true, Tool: "Bash"}, want: "--raw cannot combine"},
 		{name: "raw with script calls", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Raw: true, ScriptCalls: true}, want: "--raw cannot combine with --role, --tool, --arg, --errors, --sandbox, --escalation-requested, or --script-calls"},
 		{name: "raw without pattern", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Raw: true, Errors: true}, want: "--raw cannot combine"},
-		{name: "non-tool role with tool filter", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Role: "user", Tool: "Bash"}, want: "whose role is tool; drop --role user or pass --role tool"},
+		{name: "non-tool role with tool filter", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Roles: []string{"user"}, Tool: "Bash"}, want: "whose role is tool; drop --role user or pass only --role tool"},
+		{name: "one non-tool role among several", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Errors: true, Roles: []string{"tool", "assistant", "user"}}, want: "drop --role assistant,user or pass only --role tool"},
+		{name: "raw with a role", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Raw: true, Roles: []string{"user"}}, want: "--raw cannot combine with --role"},
 		{name: "argument without a value", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Args: []string{"skill"}}, want: `--arg "skill": no =VALUE after the path`},
 		{name: "argument without a path", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Args: []string{"=x"}}, want: `--arg "=x": empty key`},
 		{name: "empty argument", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Args: []string{""}}, want: `--arg "": empty key`},
@@ -91,7 +94,7 @@ func TestRequestResolveRejectsInvalidRequests(t *testing.T) {
 		{name: "one malformed argument of two", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Args: []string{"a=x", "b"}}, want: `--arg "b": `},
 		{name: "raw with argument", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Args: []string{"a=x"}, Pattern: "x", Raw: true}, want: "--raw cannot combine with --role, --tool, --arg,"},
 		{name: "errors with argument", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Args: []string{"a=x"}, Errors: true}, want: "--arg selects tool calls and --errors selects tool results"},
-		{name: "non-tool role with argument", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Args: []string{"a=x"}, Role: "user"}, want: "--tool, --arg, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role user"},
+		{name: "non-tool role with argument", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Args: []string{"a=x"}, Roles: []string{"user"}}, want: "--tool, --arg, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role user"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -109,11 +112,11 @@ func TestRequestResolveRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
-func TestRequestPeekResolve(t *testing.T) {
+func TestRequestReadResolve(t *testing.T) {
 	maxBytes := 900
-	base := RequestPeek{ID: "abc", Lines: []string{"4", "9-12"}}
+	base := RequestRead{ID: "abc", Lines: []string{"4", "9-12"}}
 
-	query, err := RequestPeek{Context: 2, ID: "abc", Lines: base.Lines, MaxBytes: &maxBytes, ScriptCalls: true, Subagents: true}.Resolve()
+	query, err := RequestRead{Context: 2, ID: "abc", Lines: base.Lines, MaxBytes: &maxBytes, ScriptCalls: true, Subagents: true}.Resolve()
 
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
@@ -121,25 +124,33 @@ func TestRequestPeekResolve(t *testing.T) {
 	if query.Context != 2 || !query.IncludeSubagents || !query.ScriptCalls || query.ID != "abc" || query.MaxBytes != 900 || len(query.Lines) != 2 || query.Lines[0] != (LineRange{4, 4}) || query.Lines[1] != (LineRange{9, 12}) {
 		t.Errorf("query = %+v", query)
 	}
-	if capped, err := base.Resolve(); err != nil || capped.MaxBytes != DefaultPeekBytes {
-		t.Errorf("default cap = %d, error %v; want %d", capped.MaxBytes, err, DefaultPeekBytes)
+	if capped, err := base.Resolve(); err != nil || capped.MaxBytes != DefaultReadBytes {
+		t.Errorf("default cap = %d, error %v; want %d", capped.MaxBytes, err, DefaultReadBytes)
 	}
-	if uncapped, err := (RequestPeek{All: true, ID: "abc", Lines: base.Lines}).Resolve(); err != nil || uncapped.MaxBytes != 0 {
-		t.Errorf("--all cap = %d, error %v; want none", uncapped.MaxBytes, err)
+	if uncapped, err := (RequestRead{All: true, ID: "abc", Lines: base.Lines}).Resolve(); err != nil || uncapped.MaxBytes != 0 || uncapped.MaxEventBytes != 0 {
+		t.Errorf("--all caps = %d and %d, error %v; want none", uncapped.MaxBytes, uncapped.MaxEventBytes, err)
+	}
+	if cut, err := (RequestRead{All: true, ID: "abc", MaxEventBytes: &maxBytes}).Resolve(); err != nil || cut.MaxBytes != 0 || cut.MaxEventBytes != 900 {
+		t.Errorf("--all --max-event-bytes caps = %d and %d, error %v; want only the event cap", cut.MaxBytes, cut.MaxEventBytes, err)
+	}
+	if roles, err := (RequestRead{ID: "abc", Roles: []string{"tool", "user", "tool"}}).Resolve(); err != nil || !slices.Equal(roles.Roles, []Role{RoleTool, RoleUser}) {
+		t.Errorf("roles = %v, error %v; want tool and user once each", roles.Roles, err)
 	}
 
 	zero := 0
 	for _, test := range []struct {
 		name    string
-		request RequestPeek
+		request RequestRead
 		want    string
 	}{
-		{name: "no ID", request: RequestPeek{Lines: []string{"4"}}, want: "peek requires --id"},
-		{name: "no lines", request: RequestPeek{ID: "abc"}, want: "peek requires --line"},
-		{name: "negative context", request: RequestPeek{Context: -1, ID: "abc", Lines: []string{"4"}}, want: "--context must not be negative"},
-		{name: "all with a cap", request: RequestPeek{All: true, ID: "abc", Lines: []string{"4"}, MaxBytes: &maxBytes}, want: "--all removes the size cap, so it cannot combine with --max-bytes"},
-		{name: "zero cap", request: RequestPeek{ID: "abc", Lines: []string{"4"}, MaxBytes: &zero}, want: "--max-bytes must be at least 1"},
-		{name: "descending range", request: RequestPeek{ID: "abc", Lines: []string{"9-4"}}, want: `--line: session: line "9-4"`},
+		{name: "no ID", request: RequestRead{Lines: []string{"4"}}, want: "read requires --id"},
+		{name: "context without lines", request: RequestRead{Context: 1, ID: "abc"}, want: "--context adds events around the --line events, so it requires --line"},
+		{name: "unknown role", request: RequestRead{ID: "abc", Roles: []string{"user", "system"}}, want: `unknown role "system" (expected user, assistant, or tool)`},
+		{name: "zero event cap", request: RequestRead{ID: "abc", MaxEventBytes: &zero}, want: "--max-event-bytes must be at least 1"},
+		{name: "negative context", request: RequestRead{Context: -1, ID: "abc", Lines: []string{"4"}}, want: "--context must not be negative"},
+		{name: "all with a cap", request: RequestRead{All: true, ID: "abc", Lines: []string{"4"}, MaxBytes: &maxBytes}, want: "--all removes the size cap, so it cannot combine with --max-bytes"},
+		{name: "zero cap", request: RequestRead{ID: "abc", Lines: []string{"4"}, MaxBytes: &zero}, want: "--max-bytes must be at least 1"},
+		{name: "descending range", request: RequestRead{ID: "abc", Lines: []string{"9-4"}}, want: `--line: session: line "9-4"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := test.request.Resolve()

@@ -59,7 +59,7 @@ func TestIDFilterPreservesMatchingSessions(t *testing.T) {
 		`{"type":"session_info","payload":{"title":"needle"}}`)
 	writeTranscript(t, filepath.Join(roots.ClaudeCowork, "scope", "group", "local_Empty", "audit.jsonl"), modified,
 		`{"type":"user","isMeta":true,"message":{"content":"needle"}}`)
-	query := SearchQuery{Pattern: regexp.MustCompile("needle"), Role: RoleUser}
+	query := SearchQuery{Pattern: regexp.MustCompile("needle"), Roles: []Role{RoleUser}}
 	all := List(context.Background(), roots, Filter{IncludeSubagents: true})
 	allHits := Search(context.Background(), roots, Filter{IncludeSubagents: true}, query)
 	if !all.Complete || len(all.Diagnostics) != 0 || len(all.Sessions) != len(paths) ||

@@ -206,7 +206,7 @@ func TestSessionsSearchPassesQuery(t *testing.T) {
 	if gotQuery.Pattern == nil || !gotQuery.Pattern.MatchString("gomodcache lives here") {
 		t.Errorf("pattern = %v, want case-insensitive match", gotQuery.Pattern)
 	}
-	if gotQuery.Role != session.RoleTool || gotQuery.Tool != "Bash" || !gotQuery.ErrorsOnly || !gotQuery.ScriptCalls || gotQuery.Raw {
+	if !slices.Equal(gotQuery.Roles, []session.Role{session.RoleTool}) || gotQuery.Tool != "Bash" || !gotQuery.ErrorsOnly || !gotQuery.ScriptCalls || gotQuery.Raw {
 		t.Errorf("query = %+v", gotQuery)
 	}
 	if !slices.Equal(gotFilter.IDs, []string{"first", "second", "third"}) {
@@ -497,10 +497,13 @@ func TestSessionsInvalidValuesFailBeforeConfiguration(t *testing.T) {
 		{name: "all from the end", args: []string{"sessions", "search", "x", "--all", "--from-end"}},
 		{name: "text cap without text", args: []string{"sessions", "search", "x", "--max-bytes", "900"}},
 		{name: "raw with script calls", args: []string{"sessions", "search", "x", "--raw", "--script-calls"}},
-		{name: "peek without ID", args: []string{"sessions", "peek", "--line", "4"}},
-		{name: "peek without line", args: []string{"sessions", "peek", "--id", "session"}},
-		{name: "peek all with a cap", args: []string{"sessions", "peek", "--id", "session", "--line", "4", "--all", "--max-bytes", "9"}},
-		{name: "peek zero cap", args: []string{"sessions", "peek", "--id", "session", "--line", "4", "--max-bytes", "0"}},
+		{name: "read without ID", args: []string{"sessions", "read", "--line", "4"}},
+		{name: "read empty line", args: []string{"sessions", "read", "--id", "session", "--line", ""}},
+		{name: "read empty role", args: []string{"sessions", "read", "--id", "session", "--role", ""}},
+		{name: "search empty role", args: []string{"sessions", "search", "x", "--role", ""}},
+		{name: "read zero event cap", args: []string{"sessions", "read", "--id", "session", "--max-event-bytes", "0"}},
+		{name: "read all with a cap", args: []string{"sessions", "read", "--id", "session", "--line", "4", "--all", "--max-bytes", "9"}},
+		{name: "read zero cap", args: []string{"sessions", "read", "--id", "session", "--line", "4", "--max-bytes", "0"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -592,15 +595,15 @@ func TestSessionsSearchWritesHitsGroupedBySession(t *testing.T) {
 	}
 }
 
-func TestSessionsPeekPassesQueryAndWritesEvents(t *testing.T) {
-	var gotQuery session.PeekQuery
+func TestSessionsReadPassesQueryAndWritesEvents(t *testing.T) {
+	var gotQuery session.ReadQuery
 	var gotRoots session.Roots
 	nextLine := 12
 	operations := commandOperations{
-		sessionPeek: func(_ context.Context, roots session.Roots, query session.PeekQuery) (session.PeekReport, error) {
+		sessionRead: func(_ context.Context, roots session.Roots, query session.ReadQuery) (session.ReadReport, error) {
 			gotQuery = query
 			gotRoots = roots
-			return session.PeekReport{
+			return session.ReadReport{
 				Complete:      true,
 				Diagnostics:   []session.Diagnostic{{Code: "malformed-lines", Message: "skipped 1 unparseable lines", Path: "/roots/claude/p/abc.jsonl"}},
 				Events:        []session.Event{{Kind: session.KindToolResult, Line: 9, Position: 4, Role: session.RoleTool, Text: "permission denied", Tool: "Bash"}},
@@ -613,19 +616,23 @@ func TestSessionsPeekPassesQueryAndWritesEvents(t *testing.T) {
 	}
 
 	code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations,
-		"sessions", "peek", "--id", "abc", "--line", "4,9-12", "--line", "20", "--context", "2", "--max-bytes", "900", "--subagents", "--script-calls")
+		"sessions", "read", "--id", "abc", "--line", "4,9-12", "--line", "20", "--context", "2", "--max-bytes", "900", "--max-event-bytes", "60",
+		"--role", "user,tool", "--role", "assistant", "--subagents", "--script-calls")
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	wantLines := []session.LineRange{{First: 4, Last: 4}, {First: 9, Last: 12}, {First: 20, Last: 20}}
-	if gotQuery.ID != "abc" || gotQuery.Context != 2 || gotQuery.MaxBytes != 900 || !gotQuery.IncludeSubagents || !gotQuery.ScriptCalls || !slices.Equal(gotQuery.Lines, wantLines) {
+	if wantRoles := []session.Role{session.RoleUser, session.RoleTool, session.RoleAssistant}; !slices.Equal(gotQuery.Roles, wantRoles) {
+		t.Errorf("roles = %v, want %v", gotQuery.Roles, wantRoles)
+	}
+	if gotQuery.ID != "abc" || gotQuery.Context != 2 || gotQuery.MaxBytes != 900 || gotQuery.MaxEventBytes != 60 || !gotQuery.IncludeSubagents || !gotQuery.ScriptCalls || !slices.Equal(gotQuery.Lines, wantLines) {
 		t.Errorf("query = %+v", gotQuery)
 	}
 	if gotRoots.Claude != "/roots/claude" || gotRoots.Pi != "/roots/pi" {
 		t.Errorf("roots = %+v", gotRoots)
 	}
-	for _, want := range []string{":9  result:Bash", "    permission denied", "2 selected events left out by the size cap", "resume at --line 12"} {
+	for _, want := range []string{":9  result:Bash", "    permission denied", "2 selected events left out by the size cap", "resume at line 12 (--line 12- reads on to the end)"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout missing %q:\n%s", want, stdout)
 		}
@@ -634,41 +641,41 @@ func TestSessionsPeekPassesQueryAndWritesEvents(t *testing.T) {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 
-	code, stdout, _ = runCommandWithOperations(t, sessionLoader(t), operations, "sessions", "peek", "--id", "abc", "--line", "9", "--json")
+	code, stdout, _ = runCommandWithOperations(t, sessionLoader(t), operations, "sessions", "read", "--id", "abc", "--json")
 
-	var document session.PeekReport
+	var document session.ReadReport
 	if err := json.Unmarshal([]byte(stdout), &document); code != 0 || err != nil {
 		t.Fatalf("json exit code = %d, decode error = %v\n%s", code, err, stdout)
 	}
-	if gotQuery.MaxBytes != session.DefaultPeekBytes {
-		t.Errorf("default cap = %d, want %d", gotQuery.MaxBytes, session.DefaultPeekBytes)
+	if gotQuery.MaxBytes != 24000 || gotQuery.MaxEventBytes != 0 || len(gotQuery.Lines) != 0 || len(gotQuery.Roles) != 0 {
+		t.Errorf("query = %+v, want the whole session and every role under the 24000-byte cap alone", gotQuery)
 	}
 	if document.TotalEvents != 7 || document.OmittedEvents != 2 || document.NextLine == nil || *document.NextLine != 12 || len(document.Events) != 1 || document.Events[0].Text != "permission denied" {
 		t.Errorf("document = %+v", document)
 	}
 }
 
-func TestSessionsPeekIncompleteKeepsEventsAndExitsNonzero(t *testing.T) {
+func TestSessionsReadIncompleteKeepsEventsAndExitsNonzero(t *testing.T) {
 	operations := commandOperations{
-		sessionPeek: func(context.Context, session.Roots, session.PeekQuery) (session.PeekReport, error) {
-			return session.PeekReport{Events: []session.Event{{Line: 1, Position: 1, Role: session.RoleUser, Text: "readable"}}, TotalEvents: 1}, nil
+		sessionRead: func(context.Context, session.Roots, session.ReadQuery) (session.ReadReport, error) {
+			return session.ReadReport{Events: []session.Event{{Line: 1, Position: 1, Role: session.RoleUser, Text: "readable"}}, TotalEvents: 1}, nil
 		},
 	}
 
-	code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations, "sessions", "peek", "--id", "abc", "--line", "1", "--json")
+	code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations, "sessions", "read", "--id", "abc", "--line", "1", "--json")
 
 	if code != 1 || !strings.Contains(stdout, `"complete":false`) || !strings.Contains(stdout, `"text":"readable"`) {
 		t.Errorf("exit = %d, stdout = %q; want exit 1 with the incomplete report's events", code, stdout)
 	}
-	if want := "esheep: session peek is incomplete\n"; stderr != want {
+	if want := "esheep: session read is incomplete\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 }
 
-func TestSessionsPeekFailureKeepsDiagnosticsAndPrintsNoEvents(t *testing.T) {
+func TestSessionsReadFailureKeepsDiagnosticsAndPrintsNoEvents(t *testing.T) {
 	operations := commandOperations{
-		sessionPeek: func(context.Context, session.Roots, session.PeekQuery) (session.PeekReport, error) {
-			return session.PeekReport{
+		sessionRead: func(context.Context, session.Roots, session.ReadQuery) (session.ReadReport, error) {
+			return session.ReadReport{
 				Diagnostics: []session.Diagnostic{{Code: "walk", Message: "permission denied", Path: "/roots/claude"}},
 				Events:      []session.Event{{Line: 1, Text: "partial"}},
 			}, errors.New("no session has that ID")
@@ -676,13 +683,13 @@ func TestSessionsPeekFailureKeepsDiagnosticsAndPrintsNoEvents(t *testing.T) {
 	}
 
 	for _, mode := range [][]string{nil, {"--json"}} {
-		code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations, append([]string{"sessions", "peek", "--id", "abc", "--line", "1"}, mode...)...)
+		code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations, append([]string{"sessions", "read", "--id", "abc", "--line", "1"}, mode...)...)
 
 		if code != 1 || stdout != "" {
-			t.Errorf("peek %v: exit = %d, stdout = %q, want exit 1 and no payload", mode, code, stdout)
+			t.Errorf("read %v: exit = %d, stdout = %q, want exit 1 and no payload", mode, code, stdout)
 		}
 		if want := "/roots/claude: walk: permission denied\nesheep: no session has that ID\n"; stderr != want {
-			t.Errorf("peek %v: stderr = %q, want %q", mode, stderr, want)
+			t.Errorf("read %v: stderr = %q, want %q", mode, stderr, want)
 		}
 	}
 }

@@ -89,7 +89,7 @@ func newSessionsCommand(load configLoader, operations commandOperations) *cobra.
 		Long: `Find and read historical session transcripts recorded by Claude Code, Pi,
 Codex, local ChatGPT Work tasks, and local Claude Cowork conversations,
 reading the harness-owned files in place. 'list' inventories sessions,
-'search' locates matching events, and 'peek' reads events in full.
+'search' locates matching events, and 'read' reads a session's events in full.
 
 Transcripts are read-only inputs: esheep never creates, updates, or deletes
 anything under a session root and keeps no copies or indexes. Every result
@@ -107,7 +107,7 @@ the report as one JSON document, and never prompts.
 	}
 	command.AddCommand(
 		newSessionsListCommand(load, operations),
-		newSessionsPeekCommand(load, operations),
+		newSessionsReadCommand(load, operations),
 		newSessionsSearchCommand(load, operations),
 	)
 	return command
@@ -181,6 +181,15 @@ func parseIDs(flag string, values []string) ([]string, error) {
 		ids = append(ids, record...)
 	}
 	return ids, nil
+}
+
+// requireListValue rejects a list flag that was given without any value,
+// which the command would otherwise treat as not given.
+func requireListValue(command *cobra.Command, name string, values []string) error {
+	if command.Flags().Changed(name) && len(values) == 0 {
+		return fmt.Errorf("--%s must not be empty", name)
+	}
+	return nil
 }
 
 func sessionRoots(loaded config.LoadResult) session.Roots {

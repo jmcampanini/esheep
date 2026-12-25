@@ -103,11 +103,11 @@ func TestCodexFailedItemsBecomeACallAndAFailedResult(t *testing.T) {
 		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"script","output":"Script completed\nvet: unreachable code"}}`)
 	roots := Roots{CodexSessions: root}
 
-	report, err := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: []LineRange{{1, 9}}})
+	report, err := Read(context.Background(), roots, ReadQuery{ID: "items", Lines: []LineRange{{1, 9}}})
 	failures := Search(context.Background(), roots, Filter{}, SearchQuery{ErrorsOnly: true})
 
 	if err != nil {
-		t.Fatalf("Peek() error = %v", err)
+		t.Fatalf("Read() error = %v", err)
 	}
 	want := []Event{
 		{Kind: KindToolCall, Line: 2, Text: "run the checks", CallID: "script", Tool: "exec"},
@@ -120,7 +120,7 @@ func TestCodexFailedItemsBecomeACallAndAFailedResult(t *testing.T) {
 		{Kind: KindToolResult, Line: 9, Text: "Script completed\nvet: unreachable code", CallID: "script", Tool: "exec"},
 	}
 	if len(report.Events) != len(want) {
-		t.Fatalf("Peek() = %+v, want %d events", report.Events, len(want))
+		t.Fatalf("Read() = %+v, want %d events", report.Events, len(want))
 	}
 	for index, got := range report.Events {
 		expected := want[index]
@@ -160,22 +160,22 @@ func TestCodexScriptCallsThatDidNotFailAreReturnedOnRequest(t *testing.T) {
 	lines := []LineRange{{1, 5}}
 	output := SearchQuery{Pattern: regexp.MustCompile("ok all packages")}
 
-	withheld, err := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: lines})
+	withheld, err := Read(context.Background(), roots, ReadQuery{ID: "items", Lines: lines})
 	if err != nil {
-		t.Fatalf("Peek() error = %v", err)
+		t.Fatalf("Read() error = %v", err)
 	}
-	returned, err := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: lines, ScriptCalls: true})
+	returned, err := Read(context.Background(), roots, ReadQuery{ID: "items", Lines: lines, ScriptCalls: true})
 	if err != nil {
-		t.Fatalf("Peek(script calls) error = %v", err)
+		t.Fatalf("Read(script calls) error = %v", err)
 	}
-	_, lineErr := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: []LineRange{{3, 3}}})
-	_, headerErr := Peek(context.Background(), roots, PeekQuery{ID: "items", Lines: []LineRange{{1, 1}}, ScriptCalls: true})
+	_, lineErr := Read(context.Background(), roots, ReadQuery{ID: "items", Lines: []LineRange{{3, 3}}})
+	_, headerErr := Read(context.Background(), roots, ReadQuery{ID: "items", Lines: []LineRange{{1, 1}}, ScriptCalls: true})
 	scriptOnly := Search(context.Background(), roots, Filter{}, output)
 	output.ScriptCalls = true
 	both := Search(context.Background(), roots, Filter{}, output)
 
 	if withheld.TotalEvents != 2 || len(withheld.Events) != 2 || withheld.Events[0].Line != 2 || withheld.Events[1].Line != 5 {
-		t.Errorf("Peek() = %d events of %d: %+v; want only the script's call and result", len(withheld.Events), withheld.TotalEvents, withheld.Events)
+		t.Errorf("Read() = %d events of %d: %+v; want only the script's call and result", len(withheld.Events), withheld.TotalEvents, withheld.Events)
 	}
 	want := []Event{
 		{Kind: KindToolCall, Line: 2, Text: "run the checks", CallID: "script", Tool: "exec"},
@@ -186,7 +186,7 @@ func TestCodexScriptCallsThatDidNotFailAreReturnedOnRequest(t *testing.T) {
 		{Kind: KindToolResult, Line: 5, Text: "ok all packages", CallID: "script", Tool: "exec"},
 	}
 	if returned.TotalEvents != len(want) || len(returned.Events) != len(want) {
-		t.Fatalf("Peek(script calls) = %d events of %d: %+v; want %d", len(returned.Events), returned.TotalEvents, returned.Events, len(want))
+		t.Fatalf("Read(script calls) = %d events of %d: %+v; want %d", len(returned.Events), returned.TotalEvents, returned.Events, len(want))
 	}
 	for index, got := range returned.Events {
 		expected := want[index]
@@ -199,10 +199,10 @@ func TestCodexScriptCallsThatDidNotFailAreReturnedOnRequest(t *testing.T) {
 		t.Errorf("command timestamps = %v and %v, want the recorded start %v and completion %v", call.Timestamp, result.Timestamp, started, completed)
 	}
 	if lineErr == nil || !strings.HasSuffix(lineErr.Error(), "on line 3 (a script's call; add --script-calls)") {
-		t.Errorf("Peek(line 3) error = %v, want it to name only --script-calls", lineErr)
+		t.Errorf("Read(line 3) error = %v, want it to name only --script-calls", lineErr)
 	}
 	if headerErr == nil || strings.Contains(headerErr.Error(), "--script-calls") {
-		t.Errorf("Peek(line 1, script calls) error = %v, want a failure that leaves out the flag already passed", headerErr)
+		t.Errorf("Read(line 1, script calls) error = %v, want a failure that leaves out the flag already passed", headerErr)
 	}
 	if len(scriptOnly.Sessions) != 1 || len(scriptOnly.Sessions[0].Hits) != 1 || scriptOnly.Sessions[0].Hits[0].Line != 5 {
 		t.Errorf("Search() = %+v, want the output found once, in the script's result", scriptOnly.Sessions)
@@ -223,7 +223,7 @@ func TestWorkSessionHoldingOnlyAScriptCallIsReadOnRequest(t *testing.T) {
 	unrequested := Search(context.Background(), roots, Filter{}, output)
 	output.ScriptCalls = true
 	requested := Search(context.Background(), roots, Filter{}, output)
-	peeked, err := Peek(context.Background(), roots, PeekQuery{ID: "work", Lines: []LineRange{{2, 2}}, ScriptCalls: true})
+	read, err := Read(context.Background(), roots, ReadQuery{ID: "work", Lines: []LineRange{{2, 2}}, ScriptCalls: true})
 
 	if len(unrequested.Sessions) != 0 {
 		t.Errorf("Search() = %+v, want no session", unrequested.Sessions)
@@ -231,8 +231,8 @@ func TestWorkSessionHoldingOnlyAScriptCallIsReadOnRequest(t *testing.T) {
 	if len(requested.Sessions) != 1 || requested.Sessions[0].Harness != HarnessChatGPTWork || len(requested.Sessions[0].Hits) != 1 || requested.Sessions[0].Hits[0].Line != 2 {
 		t.Errorf("Search(script calls) = %+v, want the Work session with the command's result on line 2", requested.Sessions)
 	}
-	if err != nil || len(peeked.Events) != 2 || peeked.Events[1].Text != "ok all packages" {
-		t.Errorf("Peek(script calls) = %+v, error %v; want the command's call and result", peeked.Events, err)
+	if err != nil || len(read.Events) != 2 || read.Events[1].Text != "ok all packages" {
+		t.Errorf("Read(script calls) = %+v, error %v; want the command's call and result", read.Events, err)
 	}
 }
 

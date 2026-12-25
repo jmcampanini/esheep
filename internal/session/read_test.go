@@ -27,7 +27,7 @@ func eventPositions(events []Event) []int {
 	return positions
 }
 
-func TestPeekReturnsCompleteTextOfEveryEvent(t *testing.T) {
+func TestReadReturnsCompleteTextOfEveryEvent(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "-proj", "session.jsonl")
 	reply := "Retry temporary failures up to three times. " + strings.Repeat("Back off between attempts. ", 12) + "Do not retry authentication failures."
@@ -39,10 +39,10 @@ func TestPeekReturnsCompleteTextOfEveryEvent(t *testing.T) {
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_2","content":[{"type":"image","source":{}}]}]}}`,
 	)
 
-	report, err := Peek(context.Background(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 4}}})
+	report, err := Read(context.Background(), Roots{Claude: root}, ReadQuery{ID: "session", Lines: []LineRange{{1, 4}}})
 
 	if err != nil {
-		t.Fatalf("Peek() error = %v", err)
+		t.Fatalf("Read() error = %v", err)
 	}
 	want := []Event{
 		{Kind: KindMessage, Line: 1, Position: 1, Role: RoleUser, Text: "Which failures should we retry?"},
@@ -52,7 +52,7 @@ func TestPeekReturnsCompleteTextOfEveryEvent(t *testing.T) {
 		{Kind: KindToolResult, Line: 4, Position: 5, Role: RoleTool, Text: "", CallID: "toolu_2", OmittedContent: []string{"image"}},
 	}
 	if len(report.Events) != len(want) || report.TotalEvents != len(want) {
-		t.Fatalf("Peek() = %d events of %d, want %d of %d", len(report.Events), report.TotalEvents, len(want), len(want))
+		t.Fatalf("Read() = %d events of %d, want %d of %d", len(report.Events), report.TotalEvents, len(want), len(want))
 	}
 	for index, got := range report.Events {
 		expected := want[index]
@@ -70,7 +70,7 @@ func TestPeekReturnsCompleteTextOfEveryEvent(t *testing.T) {
 	}
 }
 
-func TestPeekKeepsClaudeToolEventsAcrossBufferRefills(t *testing.T) {
+func TestReadKeepsClaudeToolEventsAcrossBufferRefills(t *testing.T) {
 	root := t.TempDir()
 	first := strings.Repeat("a", 80*1024)
 	second := strings.Repeat("b", 80*1024)
@@ -81,7 +81,7 @@ func TestPeekKeepsClaudeToolEventsAcrossBufferRefills(t *testing.T) {
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"done"}]}}`,
 	)
 
-	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 4}}})
+	report, err := Read(t.Context(), Roots{Claude: root}, ReadQuery{ID: "session", Lines: []LineRange{{1, 4}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestPeekKeepsClaudeToolEventsAcrossBufferRefills(t *testing.T) {
 	}
 }
 
-func TestPeekClaudeMalformedContent(t *testing.T) {
+func TestReadClaudeMalformedContent(t *testing.T) {
 	root := t.TempDir()
 	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
 		`{"type":"user","timestamp":42,"message":{"content":"bad envelope"}}`,
@@ -107,7 +107,7 @@ func TestPeekClaudeMalformedContent(t *testing.T) {
 		`{"type":"user","message":{"content":[{"type":"tool_result","content":[{"text":42},]}]}}`,
 	)
 
-	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 6}}})
+	report, err := Read(t.Context(), Roots{Claude: root}, ReadQuery{ID: "session", Lines: []LineRange{{1, 6}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestPeekClaudeMalformedContent(t *testing.T) {
 	}
 }
 
-func TestPeekClaudeRepeatedFields(t *testing.T) {
+func TestReadClaudeRepeatedFields(t *testing.T) {
 	root := t.TempDir()
 	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
 		`{"type":"user","message":{"content":"discarded"},"message":{}}`,
@@ -136,7 +136,7 @@ func TestPeekClaudeRepeatedFields(t *testing.T) {
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"stale"}]},"message":{"content":[{"type":"text"}],"content":[{"type":"text"},{"type":"text","text":"latest"}]}}`,
 	)
 
-	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 6}}})
+	report, err := Read(t.Context(), Roots{Claude: root}, ReadQuery{ID: "session", Lines: []LineRange{{1, 6}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestPeekClaudeRepeatedFields(t *testing.T) {
 	}
 }
 
-func TestPeekClaudeInjectedText(t *testing.T) {
+func TestReadClaudeInjectedText(t *testing.T) {
 	const (
 		skill  = `{"type":"text","text":"demo skill body"}`
 		typed  = `{"type":"text","text":"tidy the parser /demo-skill"}`
@@ -194,7 +194,7 @@ func TestPeekClaudeInjectedText(t *testing.T) {
 				`{"type":"assistant","message":{"content":[{"type":"text","text":"reply"}]}}`,
 			)
 
-			report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 2}}})
+			report, err := Read(t.Context(), Roots{Claude: root}, ReadQuery{ID: "session", Lines: []LineRange{{1, 2}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -216,7 +216,7 @@ func TestPeekClaudeInjectedText(t *testing.T) {
 	}
 }
 
-func TestPeekSelectsLinesWithEventContext(t *testing.T) {
+func TestReadSelectsLinesWithEventContext(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "-proj", "session.jsonl")
 	writeTranscript(t, path, time.Now(),
@@ -239,15 +239,17 @@ func TestPeekSelectsLinesWithEventContext(t *testing.T) {
 	}{
 		{name: "context counts events across undecoded lines", lines: []LineRange{{4, 4}}, context: 1, texts: []string{"two", "three", "four"}, positions: []int{2, 3, 4}},
 		{name: "range with gaps inside", lines: []LineRange{{2, 5}}, texts: []string{"two", "three"}, positions: []int{2, 3}},
+		{name: "open range reads to the end", lines: []LineRange{{5, LastLine}}, context: 1, texts: []string{"three", "four", "five", "six"}, positions: []int{3, 4, 5, 6}},
+		{name: "no lines read the whole session", texts: []string{"one", "two", "three", "four", "five", "six"}, positions: []int{1, 2, 3, 4, 5, 6}},
 		{name: "separate lines keep their gap", lines: []LineRange{{8, 8}, {1, 1}}, texts: []string{"one", "six"}, positions: []int{1, 6}},
 		{name: "overlapping context returns each event once", lines: []LineRange{{3, 4}, {7, 7}}, context: 1, texts: []string{"one", "two", "three", "four", "five", "six"}, positions: []int{1, 2, 3, 4, 5, 6}},
 		{name: "context stops at the transcript ends", lines: []LineRange{{1, 1}}, context: 9, texts: []string{"one", "two", "three", "four", "five", "six"}, positions: []int{1, 2, 3, 4, 5, 6}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			report, err := Peek(context.Background(), Roots{Claude: root}, PeekQuery{Context: test.context, ID: "session", Lines: test.lines})
+			report, err := Read(context.Background(), Roots{Claude: root}, ReadQuery{Context: test.context, ID: "session", Lines: test.lines})
 
 			if err != nil {
-				t.Fatalf("Peek() error = %v", err)
+				t.Fatalf("Read() error = %v", err)
 			}
 			if got := eventTexts(report.Events); !slices.Equal(got, test.texts) {
 				t.Errorf("texts = %q, want %q", got, test.texts)
@@ -268,7 +270,7 @@ func TestPeekSelectsLinesWithEventContext(t *testing.T) {
 	}
 }
 
-func TestPeekFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
+func TestReadFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "-proj", "session.jsonl")
 	writeTranscript(t, path, time.Now(),
@@ -286,13 +288,15 @@ func TestPeekFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
 		{name: "unparseable line", lines: []LineRange{{3, 3}}, want: "on line 3 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)"},
 		{name: "undecoded lines up to the end", lines: []LineRange{{2, 9}}, want: "on line 2-9 (not a decoded event, and the transcript ends at line 3; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)"},
 		{name: "past the end", lines: []LineRange{{4, 9}}, want: "on line 4-9 (past the end; the transcript ends at line 3)"},
+		{name: "open range past the end", lines: []LineRange{{4, LastLine}}, want: "on line 4- (past the end; the transcript ends at line 3)"},
+		{name: "open range over undecoded lines", lines: []LineRange{{2, LastLine}}, want: "on line 2- (not a decoded event, and the transcript ends at line 3; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)"},
 		{name: "one of several", lines: []LineRange{{1, 1}, {2, 3}, {7, 7}}, want: "on line 2-3 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines), 7 (past the end; the transcript ends at line 3)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			report, err := Peek(context.Background(), Roots{Claude: root}, PeekQuery{Context: 2, ID: "session", Lines: test.lines})
+			report, err := Read(context.Background(), Roots{Claude: root}, ReadQuery{Context: 2, ID: "session", Lines: test.lines})
 
 			if err == nil || !strings.HasSuffix(err.Error(), test.want) {
-				t.Fatalf("Peek() error = %v, want ending %q", err, test.want)
+				t.Fatalf("Read() error = %v, want ending %q", err, test.want)
 			}
 			if len(report.Events) != 0 {
 				t.Errorf("events = %+v, want none beside a failure", report.Events)
@@ -301,56 +305,56 @@ func TestPeekFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
 	}
 }
 
-func TestPeekResolvesOneSessionByID(t *testing.T) {
+func TestReadResolvesOneSessionByID(t *testing.T) {
 	roots := fixtureRoots(t)
 	every := []LineRange{{1, 99}}
 
-	claude, err := Peek(context.Background(), roots, PeekQuery{ID: "11111111-aaaa-bbbb-cccc-222222222222", Lines: every})
+	claude, err := Read(context.Background(), roots, ReadQuery{ID: "11111111-aaaa-bbbb-cccc-222222222222", Lines: every})
 	if err != nil {
-		t.Fatalf("Peek(claude) error = %v", err)
+		t.Fatalf("Read(claude) error = %v", err)
 	}
 	if !claude.Complete || claude.Session.Harness != HarnessClaude || claude.Session.Title != "Debug permissions" || len(claude.Events) != 5 {
-		t.Errorf("Peek(claude) = %+v, complete %t, with %d events; want the titled Claude session, complete, and 5 events", claude.Session, claude.Complete, len(claude.Events))
+		t.Errorf("Read(claude) = %+v, complete %t, with %d events; want the titled Claude session, complete, and 5 events", claude.Session, claude.Complete, len(claude.Events))
 	}
 
-	child, err := Peek(context.Background(), roots, PeekQuery{ID: "agent-abc", Lines: every})
+	child, err := Read(context.Background(), roots, ReadQuery{ID: "agent-abc", Lines: every})
 	if err != nil {
-		t.Fatalf("Peek(subagent transcript) error = %v", err)
+		t.Fatalf("Read(subagent transcript) error = %v", err)
 	}
 	if !child.Session.Subagent || !slices.Equal(eventTexts(child.Events), []string{"subagent prompt about GOMODCACHE"}) {
-		t.Errorf("Peek(subagent transcript) = %+v, %q", child.Session, eventTexts(child.Events))
+		t.Errorf("Read(subagent transcript) = %+v, %q", child.Session, eventTexts(child.Events))
 	}
 
-	rollout, err := Peek(context.Background(), roots, PeekQuery{ID: "33333333-dddd-eeee-ffff-444444444444", Lines: []LineRange{{9, 9}}})
+	rollout, err := Read(context.Background(), roots, ReadQuery{ID: "33333333-dddd-eeee-ffff-444444444444", Lines: []LineRange{{9, 9}}})
 	if err != nil {
-		t.Fatalf("Peek(codex) error = %v", err)
+		t.Fatalf("Read(codex) error = %v", err)
 	}
 	if rollout.Session.Harness != HarnessCodex || !slices.Equal(eventTexts(rollout.Events), []string{"Wall time: 2 seconds\nOutput:\nFAIL"}) {
-		t.Errorf("Peek(codex) = %+v, %q", rollout.Session, eventTexts(rollout.Events))
+		t.Errorf("Read(codex) = %+v, %q", rollout.Session, eventTexts(rollout.Events))
 	}
 }
 
-func TestPeekRejectsIDsThatDoNotNameOneSession(t *testing.T) {
+func TestReadRejectsIDsThatDoNotNameOneSession(t *testing.T) {
 	roots := fixtureRoots(t)
 	first := filepath.Join(roots.Claude, "-Users-u-proj", "11111111-aaaa-bbbb-cccc-222222222222.jsonl")
 	second := filepath.Join(roots.Claude, "-Users-u-copy", "11111111-aaaa-bbbb-cccc-222222222222.jsonl")
 	writeTranscript(t, second, time.Now(), `{"type":"user","message":{"content":"copied"}}`)
 
-	absent, err := Peek(context.Background(), roots, PeekQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}})
+	absent, err := Read(context.Background(), roots, ReadQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}})
 	if err == nil || !strings.Contains(err.Error(), `no session has ID "11111111-aaaa"`) || !strings.Contains(err.Error(), "--script-calls") || len(absent.Events) != 0 {
-		t.Errorf("Peek(ID prefix) = %d events, error %v; want a no-session failure that names --script-calls", len(absent.Events), err)
+		t.Errorf("Read(ID prefix) = %d events, error %v; want a no-session failure that names --script-calls", len(absent.Events), err)
 	}
-	if _, err := Peek(context.Background(), roots, PeekQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}, ScriptCalls: true}); err == nil || !strings.Contains(err.Error(), `no session has ID "11111111-aaaa"`) || strings.Contains(err.Error(), "--script-calls") {
-		t.Errorf("Peek(ID prefix, script calls) error = %v; want a no-session failure that leaves out the flag already passed", err)
+	if _, err := Read(context.Background(), roots, ReadQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}, ScriptCalls: true}); err == nil || !strings.Contains(err.Error(), `no session has ID "11111111-aaaa"`) || strings.Contains(err.Error(), "--script-calls") {
+		t.Errorf("Read(ID prefix, script calls) error = %v; want a no-session failure that leaves out the flag already passed", err)
 	}
 
-	shared, err := Peek(context.Background(), roots, PeekQuery{ID: "11111111-aaaa-bbbb-cccc-222222222222", Lines: []LineRange{{1, 1}}})
+	shared, err := Read(context.Background(), roots, ReadQuery{ID: "11111111-aaaa-bbbb-cccc-222222222222", Lines: []LineRange{{1, 1}}})
 	if err == nil || !strings.Contains(err.Error(), "names 2 transcripts") || !strings.Contains(err.Error(), first) || !strings.Contains(err.Error(), second) || len(shared.Events) != 0 {
-		t.Errorf("Peek(shared ID) = %d events, error %v; want a failure naming both transcripts", len(shared.Events), err)
+		t.Errorf("Read(shared ID) = %d events, error %v; want a failure naming both transcripts", len(shared.Events), err)
 	}
 }
 
-func TestPeekIsIncompleteWhenATranscriptThatCouldCarryTheIDIsUnreadable(t *testing.T) {
+func TestReadIsIncompleteWhenATranscriptThatCouldCarryTheIDIsUnreadable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("permission failures require an unprivileged user")
 	}
@@ -363,20 +367,20 @@ func TestPeekIsIncompleteWhenATranscriptThatCouldCarryTheIDIsUnreadable(t *testi
 	}
 	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
 
-	report, err := Peek(context.Background(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 1}}})
+	report, err := Read(context.Background(), Roots{Claude: root}, ReadQuery{ID: "session", Lines: []LineRange{{1, 1}}})
 
 	if err != nil {
-		t.Fatalf("Peek() error = %v", err)
+		t.Fatalf("Read() error = %v", err)
 	}
 	if report.Complete || !slices.Equal(eventTexts(report.Events), []string{"readable"}) {
-		t.Errorf("Peek() complete = %t, texts = %q; want an incomplete report of the readable session", report.Complete, eventTexts(report.Events))
+		t.Errorf("Read() complete = %t, texts = %q; want an incomplete report of the readable session", report.Complete, eventTexts(report.Events))
 	}
 	if len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != codeTranscriptRead || report.Diagnostics[0].Path != unreadable {
 		t.Errorf("diagnostics = %+v, want one transcript-read diagnostic for the unreadable transcript", report.Diagnostics)
 	}
 }
 
-func TestPeekCountsButWithholdsCoworkChildActivity(t *testing.T) {
+func TestReadCountsButWithholdsCoworkChildActivity(t *testing.T) {
 	root := t.TempDir()
 	writeTranscript(t, filepath.Join(root, "scope", "group", "local_main", "audit.jsonl"), time.Now(),
 		`{"type":"user","message":{"content":"primary prompt"}}`,
@@ -387,28 +391,28 @@ func TestPeekCountsButWithholdsCoworkChildActivity(t *testing.T) {
 	)
 	roots := Roots{ClaudeCowork: root}
 
-	primary, err := Peek(context.Background(), roots, PeekQuery{ID: "local_main", Lines: []LineRange{{1, 5}}})
+	primary, err := Read(context.Background(), roots, ReadQuery{ID: "local_main", Lines: []LineRange{{1, 5}}})
 	if err != nil {
-		t.Fatalf("Peek() error = %v", err)
+		t.Fatalf("Read() error = %v", err)
 	}
 	if got := eventPositions(primary.Events); !slices.Equal(got, []int{1, 2, 5}) || primary.TotalEvents != 5 {
 		t.Errorf("primary positions = %v of %d, want 1, 2, 5 of 5", got, primary.TotalEvents)
 	}
 
-	if _, err := Peek(context.Background(), roots, PeekQuery{ID: "local_main", Lines: []LineRange{{3, 3}}}); err == nil || !strings.HasSuffix(err.Error(), "on line 3 (child activity; add --subagents)") {
-		t.Errorf("Peek(child line) error = %v, want a failure naming only --subagents", err)
+	if _, err := Read(context.Background(), roots, ReadQuery{ID: "local_main", Lines: []LineRange{{3, 3}}}); err == nil || !strings.HasSuffix(err.Error(), "on line 3 (child activity; add --subagents)") {
+		t.Errorf("Read(child line) error = %v, want a failure naming only --subagents", err)
 	}
 
-	children, err := Peek(context.Background(), roots, PeekQuery{ID: "scope/group/local_main", IncludeSubagents: true, Lines: []LineRange{{3, 4}}})
+	children, err := Read(context.Background(), roots, ReadQuery{ID: "scope/group/local_main", IncludeSubagents: true, Lines: []LineRange{{3, 4}}})
 	if err != nil {
-		t.Fatalf("Peek(subagents) error = %v", err)
+		t.Fatalf("Read(subagents) error = %v", err)
 	}
 	if got := eventTexts(children.Events); !slices.Equal(got, []string{"child prompt", "child reply"}) || children.Events[0].ParentCallID != "call" {
 		t.Errorf("child events = %q with parent %q, want both child events under call", got, children.Events[0].ParentCallID)
 	}
 }
 
-func TestPeekNamesToolResultContentWithoutText(t *testing.T) {
+func TestReadNamesToolResultContentWithoutText(t *testing.T) {
 	base := t.TempDir()
 	roots := Roots{Claude: filepath.Join(base, "claude"), CodexSessions: filepath.Join(base, "codex"), Pi: filepath.Join(base, "pi")}
 	writeTranscript(t, filepath.Join(roots.Claude, "-proj", "session.jsonl"), time.Now(),
@@ -435,26 +439,26 @@ func TestPeekNamesToolResultContentWithoutText(t *testing.T) {
 		{id: "33333333-dddd-eeee-ffff-444444444444", texts: []string{"Script completed", ""}, omitted: [][]string{{"input_image"}, nil}},
 		{id: "pi-session", texts: []string{""}, omitted: [][]string{{"image"}}},
 	} {
-		report, err := Peek(context.Background(), roots, PeekQuery{ID: test.id, Lines: []LineRange{{1, 3}}})
+		report, err := Read(context.Background(), roots, ReadQuery{ID: test.id, Lines: []LineRange{{1, 3}}})
 
 		if err != nil {
-			t.Fatalf("Peek(%q) error = %v", test.id, err)
+			t.Fatalf("Read(%q) error = %v", test.id, err)
 		}
 		if len(report.Diagnostics) != 0 {
-			t.Errorf("Peek(%q) diagnostics = %+v, want no malformed lines", test.id, report.Diagnostics)
+			t.Errorf("Read(%q) diagnostics = %+v, want no malformed lines", test.id, report.Diagnostics)
 		}
 		if got := eventTexts(report.Events); !slices.Equal(got, test.texts) {
-			t.Fatalf("Peek(%q) texts = %q, want %q", test.id, got, test.texts)
+			t.Fatalf("Read(%q) texts = %q, want %q", test.id, got, test.texts)
 		}
 		for index, e := range report.Events {
 			if !slices.Equal(e.OmittedContent, test.omitted[index]) {
-				t.Errorf("Peek(%q) event %d omitted content = %q, want %q", test.id, index, e.OmittedContent, test.omitted[index])
+				t.Errorf("Read(%q) event %d omitted content = %q, want %q", test.id, index, e.OmittedContent, test.omitted[index])
 			}
 		}
 	}
 }
 
-func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
+func TestReadCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 	root := t.TempDir()
 	writeTranscript(t, filepath.Join(root, "-proj", "session.jsonl"), time.Now(),
 		`{"type":"user","message":{"content":"aaaa"}}`,
@@ -463,11 +467,11 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 		`{"type":"user","message":{"content":"dddddd"}}`,
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"h`+strings.Repeat("é", 30)+`"},{"type":"tool_use","id":"t","name":"Bash","input":{"key":"`+strings.Repeat("v", 60)+`"}}]}}`,
 	)
-	peek := func(maxBytes, context int, lines ...LineRange) PeekReport {
+	read := func(maxBytes, context int, lines ...LineRange) ReadReport {
 		t.Helper()
-		report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{Context: context, ID: "session", Lines: lines, MaxBytes: maxBytes})
+		report, err := Read(t.Context(), Roots{Claude: root}, ReadQuery{Context: context, ID: "session", Lines: lines, MaxBytes: maxBytes})
 		if err != nil {
-			t.Fatalf("Peek() error = %v", err)
+			t.Fatalf("Read() error = %v", err)
 		}
 		return report
 	}
@@ -483,9 +487,9 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 		}
 		return total
 	}
-	whole := peek(0, 0, LineRange{1, 5}).Events
+	whole := read(0, 0, LineRange{1, 5}).Events
 	if len(whole) != 6 {
-		t.Fatalf("uncapped peek = %d events, want 6", len(whole))
+		t.Fatalf("uncapped read = %d events, want 6", len(whole))
 	}
 	a, b, c, d, hello, call := whole[0], whole[1], whole[2], whole[3], whole[4], whole[5]
 	line := func(n int) *int { return &n }
@@ -507,7 +511,7 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 		{name: "gives context nothing when a selected line is left out", lines: []LineRange{{1, 1}, {4, 4}}, context: 1, maxBytes: encoded(a, d) - 1, positions: []int{1}, omitted: 4, nextLine: line(4)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			report := peek(test.maxBytes, test.context, test.lines...)
+			report := read(test.maxBytes, test.context, test.lines...)
 
 			if got := eventPositions(report.Events); !slices.Equal(got, test.positions) {
 				t.Fatalf("positions = %v, want %v", got, test.positions)
@@ -528,7 +532,7 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 
 	t.Run("cuts the first line to the cap", func(t *testing.T) {
 		maxBytes := encoded(b) - 10
-		report := peek(maxBytes, 0, LineRange{2, 3})
+		report := read(maxBytes, 0, LineRange{2, 3})
 
 		if len(report.Events) != 1 || report.OmittedEvents != 1 || report.NextLine == nil || *report.NextLine != 3 {
 			t.Fatalf("report = %d events, %d omitted, next line %v; want the cut event alone and line 3 next", len(report.Events), report.OmittedEvents, report.NextLine)
@@ -541,7 +545,7 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 
 	t.Run("cuts a shared first line across its events", func(t *testing.T) {
 		maxBytes := encoded(hello, call) - 20
-		report := peek(maxBytes, 0, LineRange{5, 5})
+		report := read(maxBytes, 0, LineRange{5, 5})
 
 		if len(report.Events) != 2 || report.OmittedEvents != 0 || report.NextLine != nil {
 			t.Fatalf("report = %d events, %d omitted, next line %v; want both events of the line", len(report.Events), report.OmittedEvents, report.NextLine)
@@ -554,7 +558,7 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 
 	t.Run("leaves room for the later events of a shared first line", func(t *testing.T) {
 		maxBytes := encoded(hello, call) - 50
-		report := peek(maxBytes, 0, LineRange{5, 5})
+		report := read(maxBytes, 0, LineRange{5, 5})
 
 		if len(report.Events) != 2 || !report.Events[0].TextCut || !report.Events[1].TextCut {
 			t.Fatalf("events = %+v, want both events of the line with their text cut", report.Events)
@@ -568,7 +572,7 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 		kept, emptied := hello, call
 		kept.Text, kept.TextBytes, kept.TextCut = "h", len(hello.Text), true
 		emptied.Text, emptied.TextBytes, emptied.TextCut = "", len(call.Text), true
-		report := peek(encoded(kept, emptied)+1, 0, LineRange{5, 5})
+		report := read(encoded(kept, emptied)+1, 0, LineRange{5, 5})
 
 		if got := eventTexts(report.Events); !slices.Equal(got, []string{"h", "{"}) {
 			t.Errorf("texts = %q, want the first cut before its two-byte character, leaving the spare byte to the second", got)
@@ -576,7 +580,7 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 	})
 
 	t.Run("keeps an event whole when cutting cannot shrink it", func(t *testing.T) {
-		report := peek(1, 0, LineRange{3, 3})
+		report := read(1, 0, LineRange{3, 3})
 
 		if got := eventTexts(report.Events); !slices.Equal(got, []string{"cc"}) || report.Events[0].TextCut {
 			t.Errorf("texts = %q, cut %t; want the short event whole", got, report.Events[0].TextCut)
@@ -584,14 +588,175 @@ func TestPeekCapAdmitsSelectedLinesThenNearestContext(t *testing.T) {
 	})
 }
 
+func readEvents(t *testing.T, roots Roots, query ReadQuery) ReadReport {
+	t.Helper()
+	report, err := Read(t.Context(), roots, query)
+	if err != nil {
+		t.Fatalf("Read(%+v) error = %v", query, err)
+	}
+	return report
+}
+
+func TestReadWholeSessionWithoutEventsSucceeds(t *testing.T) {
+	root := t.TempDir()
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(), `{"type":"mode","mode":"normal"}`)
+
+	report := readEvents(t, Roots{Claude: root}, ReadQuery{ID: "session", MaxBytes: DefaultReadBytes})
+
+	if len(report.Events) != 0 || report.TotalEvents != 0 || report.OmittedEvents != 0 || report.NextLine != nil || !report.Complete {
+		t.Errorf("Read() = %+v, want a complete report without events", report)
+	}
+}
+
+func TestReadResumesACappedWholeSessionThroughNextLine(t *testing.T) {
+	root := t.TempDir()
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+		`{"type":"user","message":{"content":"one"}}`,
+		`{"type":"mode","mode":"normal"}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"two"},{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}`,
+		`{"type":"user","message":{"content":"`+strings.Repeat("three ", 200)+`"}}`,
+		`{"type":"user","message":{"content":"four"}}`,
+	)
+	query := ReadQuery{ID: "session", MaxBytes: 400}
+
+	var pages [][]int
+	for range 5 {
+		report := readEvents(t, Roots{Claude: root}, query)
+		pages = append(pages, eventPositions(report.Events))
+		if report.NextLine == nil {
+			break
+		}
+		query.Lines = []LineRange{{*report.NextLine, LastLine}}
+	}
+
+	if want := [][]int{{1, 2, 3}, {4}, {5}}; !slices.EqualFunc(pages, want, slices.Equal[[]int]) {
+		t.Errorf("pages = %v, want %v", pages, want)
+	}
+}
+
+func TestReadAppliesRolesBeforeLinesContextAndCap(t *testing.T) {
+	root := t.TempDir()
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+		`{"type":"user","message":{"content":"ask"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"plan"},{"type":"tool_use","id":"a","name":"Bash","input":{"command":"`+strings.Repeat("x", 2000)+`"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"output"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}`,
+		`{"type":"user","message":{"content":"thanks"}}`,
+	)
+	roots := Roots{Claude: root}
+
+	for _, test := range []struct {
+		name      string
+		positions []int
+		query     ReadQuery
+	}{
+		{name: "one role", query: ReadQuery{Roles: []Role{RoleTool}}, positions: []int{3, 4}},
+		{name: "union in transcript order", query: ReadQuery{Roles: []Role{RoleAssistant, RoleUser}}, positions: []int{1, 2, 5, 6}},
+		{name: "a line's other events are left out", query: ReadQuery{Lines: []LineRange{{2, 2}}, Roles: []Role{RoleAssistant}}, positions: []int{2}},
+		{name: "context counts selected roles", query: ReadQuery{Context: 1, Lines: []LineRange{{4, 4}}, Roles: []Role{RoleAssistant, RoleUser}}, positions: []int{2, 5, 6}},
+		{name: "other roles use no cap", query: ReadQuery{MaxBytes: 700, Roles: []Role{RoleAssistant, RoleUser}}, positions: []int{1, 2, 5, 6}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.query.ID = "session"
+			report := readEvents(t, roots, test.query)
+
+			if got := eventPositions(report.Events); !slices.Equal(got, test.positions) {
+				t.Errorf("positions = %v, want %v", got, test.positions)
+			}
+			if report.TotalEvents != 6 || report.OmittedEvents != 0 || report.NextLine != nil {
+				t.Errorf("report = %d events in total, %d omitted, next line %v; want 6 and nothing left out", report.TotalEvents, report.OmittedEvents, report.NextLine)
+			}
+		})
+	}
+}
+
+func TestReadSaysWhichFlagsSelectALineOfOtherRoles(t *testing.T) {
+	base := t.TempDir()
+	roots := Roots{ClaudeCowork: filepath.Join(base, "cowork"), CodexSessions: filepath.Join(base, "codex")}
+	writeTranscript(t, filepath.Join(roots.ClaudeCowork, "scope", "group", "local_main", "audit.jsonl"), time.Now(),
+		`{"type":"user","message":{"content":"prompt"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"plan"},{"type":"tool_use","id":"call","name":"Agent","input":{}}]}}`,
+		`{"type":"user","parent_tool_use_id":"call","message":{"content":"child prompt"}}`,
+		`{"type":"mode"}`,
+	)
+	writeTranscript(t, filepath.Join(roots.CodexSessions, "items.jsonl"), time.Now(),
+		`{"type":"session_meta","payload":{"id":"items"}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-1","command":["true"],"status":"completed","aggregated_output":"ok"}}}`,
+	)
+
+	for _, test := range []struct {
+		id    string
+		lines LineRange
+		name  string
+		roles []Role
+		want  string
+	}{
+		{name: "one other role", id: "local_main", lines: LineRange{1, 1}, roles: []Role{RoleAssistant, RoleTool}, want: "on line 1 (only events of other roles; add --role user)"},
+		{name: "several other roles", id: "local_main", lines: LineRange{2, 2}, roles: []Role{RoleUser}, want: "on line 2 (only events of other roles; add --role assistant,tool)"},
+		{name: "child activity of a selected role comes first", id: "local_main", lines: LineRange{2, 3}, roles: []Role{RoleUser}, want: "on line 2-3 (child activity; add --subagents)"},
+		{name: "child activity of another role", id: "local_main", lines: LineRange{3, 3}, roles: []Role{RoleTool}, want: "on line 3 (child activity of other roles; add --subagents and --role user)"},
+		{name: "undecoded line", id: "local_main", lines: LineRange{4, 4}, roles: []Role{RoleTool}, want: "on line 4 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)"},
+		{name: "script's call", id: "items", lines: LineRange{2, 2}, roles: []Role{RoleTool}, want: "on line 2 (a script's call; add --script-calls)"},
+		{name: "script's call of another role", id: "items", lines: LineRange{2, 2}, roles: []Role{RoleUser}, want: "on line 2 (a script's call of another role; add --script-calls and --role tool)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			report, err := Read(t.Context(), roots, ReadQuery{ID: test.id, Lines: []LineRange{test.lines}, Roles: test.roles})
+
+			if err == nil || !strings.HasSuffix(err.Error(), test.want) || len(report.Events) != 0 {
+				t.Errorf("Read() = %d events, error %v; want no events and an error ending %q", len(report.Events), err, test.want)
+			}
+		})
+	}
+}
+
+func TestReadCutsEachEventBeforeTheTotalCap(t *testing.T) {
+	root := t.TempDir()
+	long := "a" + strings.Repeat("é", 1000)
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+		`{"type":"user","message":{"content":"`+long+`"}}`,
+		`{"type":"user","message":{"content":"short"}}`,
+		`{"type":"user","message":{"content":"`+long+`"}}`,
+	)
+	type result struct {
+		bytes int
+		cut   bool
+		text  string
+	}
+	cut := result{text: "aé", cut: true, bytes: 2001}
+	short := result{text: "short"}
+
+	for _, test := range []struct {
+		name  string
+		query ReadQuery
+		want  []result
+	}{
+		{name: "later events fit under the total cap", query: ReadQuery{MaxBytes: 600, MaxEventBytes: 4}, want: []result{cut, {text: "shor", cut: true, bytes: 5}, cut}},
+		{name: "text at the limit stays whole", query: ReadQuery{MaxEventBytes: 5}, want: []result{{text: "aéé", cut: true, bytes: 2001}, short, {text: "aéé", cut: true, bytes: 2001}}},
+		{name: "a limit before a two-byte character stops there", query: ReadQuery{Lines: []LineRange{{2, 3}}, MaxEventBytes: 1}, want: []result{{text: "s", cut: true, bytes: 5}, {text: "a", cut: true, bytes: 2001}}},
+		{name: "the total cap cuts further and keeps the recorded size", query: ReadQuery{MaxBytes: 1, MaxEventBytes: 500}, want: []result{{text: "", cut: true, bytes: 2001}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.query.ID = "session"
+			var got []result
+			for _, e := range readEvents(t, Roots{Claude: root}, test.query).Events {
+				got = append(got, result{bytes: e.TextBytes, cut: e.TextCut, text: e.Text})
+			}
+
+			if !slices.Equal(got, test.want) {
+				t.Errorf("events = %+v, want %+v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestParseLineRange(t *testing.T) {
-	for value, want := range map[string]LineRange{"12": {12, 12}, "12-20": {12, 20}, "7-7": {7, 7}} {
+	for value, want := range map[string]LineRange{"12": {12, 12}, "12-20": {12, 20}, "7-7": {7, 7}, "12-": {12, LastLine}} {
 		got, err := ParseLineRange(value)
 		if err != nil || got != want {
 			t.Errorf("ParseLineRange(%q) = %v, %v, want %v", value, got, err, want)
 		}
 	}
-	for _, value := range []string{"", "0", "-3", "5-2", "3-", "1-2-3", "x", " 4", "4.5"} {
+	for _, value := range []string{"", "0", "-3", "5-2", "-", "0-", "1-2-3", "3--", "x", " 4", "4.5"} {
 		if got, err := ParseLineRange(value); err == nil {
 			t.Errorf("ParseLineRange(%q) = %v, want an error", value, got)
 		}

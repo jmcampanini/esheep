@@ -32,7 +32,7 @@ type RequestQuery struct {
 	Sandbox             string
 	Pattern             string
 	Raw                 bool
-	Role                string
+	Roles               []string
 	ScriptCalls         bool
 	Tool                string
 }
@@ -48,48 +48,61 @@ type RequestPage struct {
 	MaxBytes *int
 }
 
-// RequestPeek is the unvalidated form of PeekQuery, mirroring the command
-// flags. A nil MaxBytes was not given.
-type RequestPeek struct {
-	All         bool
-	Context     int
-	ID          string
-	Lines       []string
-	MaxBytes    *int
-	ScriptCalls bool
-	Subagents   bool
+// RequestRead is the unvalidated form of ReadQuery, mirroring the command
+// flags. A nil field was not given; without Lines the request is for the
+// whole session.
+type RequestRead struct {
+	All           bool
+	Context       int
+	ID            string
+	Lines         []string
+	MaxBytes      *int
+	MaxEventBytes *int
+	Roles         []string
+	ScriptCalls   bool
+	Subagents     bool
 }
 
-// Resolve validates the request and converts it into the query Peek accepts,
-// applying the default cap unless All is set.
-func (r RequestPeek) Resolve() (PeekQuery, error) {
+// Resolve validates the request and converts it into the query Read accepts,
+// applying the default total cap unless All is set.
+func (r RequestRead) Resolve() (ReadQuery, error) {
 	if r.ID == "" {
-		return PeekQuery{}, errors.New("peek requires --id")
-	}
-	if len(r.Lines) == 0 {
-		return PeekQuery{}, errors.New("peek requires --line")
+		return ReadQuery{}, errors.New("read requires --id")
 	}
 	if r.Context < 0 {
-		return PeekQuery{}, errors.New("--context must not be negative")
+		return ReadQuery{}, errors.New("--context must not be negative")
+	}
+	if r.Context > 0 && len(r.Lines) == 0 {
+		return ReadQuery{}, errors.New("--context adds events around the --line events, so it requires --line")
 	}
 	if r.All && r.MaxBytes != nil {
-		return PeekQuery{}, errors.New("--all removes the size cap, so it cannot combine with --max-bytes; --line chooses the events either way")
+		return ReadQuery{}, errors.New("--all removes the size cap, so it cannot combine with --max-bytes; --line and --role choose the events either way")
 	}
 	if r.MaxBytes != nil && *r.MaxBytes < 1 {
-		return PeekQuery{}, errors.New("--max-bytes must be at least 1")
+		return ReadQuery{}, errors.New("--max-bytes must be at least 1")
+	}
+	if r.MaxEventBytes != nil && *r.MaxEventBytes < 1 {
+		return ReadQuery{}, errors.New("--max-event-bytes must be at least 1")
+	}
+	roles, err := parseRoles(r.Roles)
+	if err != nil {
+		return ReadQuery{}, err
 	}
 
-	query := PeekQuery{Context: r.Context, ID: r.ID, IncludeSubagents: r.Subagents, MaxBytes: DefaultPeekBytes, ScriptCalls: r.ScriptCalls}
+	query := ReadQuery{Context: r.Context, ID: r.ID, IncludeSubagents: r.Subagents, MaxBytes: DefaultReadBytes, Roles: roles, ScriptCalls: r.ScriptCalls}
 	if r.All {
 		query.MaxBytes = 0
 	}
 	if r.MaxBytes != nil {
 		query.MaxBytes = *r.MaxBytes
 	}
+	if r.MaxEventBytes != nil {
+		query.MaxEventBytes = *r.MaxEventBytes
+	}
 	for _, value := range r.Lines {
 		lines, err := ParseLineRange(value)
 		if err != nil {
-			return PeekQuery{}, fmt.Errorf("--line: %w", err)
+			return ReadQuery{}, fmt.Errorf("--line: %w", err)
 		}
 		query.Lines = append(query.Lines, lines)
 	}
@@ -221,13 +234,11 @@ func (q RequestQuery) resolve() (SearchQuery, error) {
 	default:
 		return SearchQuery{}, fmt.Errorf("invalid --sandbox %q (expected inside, outside, or unknown)", q.Sandbox)
 	}
-	if q.Role != "" {
-		role, err := ParseRole(q.Role)
-		if err != nil {
-			return SearchQuery{}, err
-		}
-		query.Role = role
+	roles, err := parseRoles(q.Roles)
+	if err != nil {
+		return SearchQuery{}, err
 	}
+	query.Roles = roles
 	if q.Pattern != "" {
 		pattern, err := regexp.Compile("(?i)" + q.Pattern)
 		if err != nil {
@@ -247,14 +258,15 @@ func (q RequestQuery) resolve() (SearchQuery, error) {
 	if query.Pattern == nil && !toolFilter {
 		return SearchQuery{}, errors.New("search requires a pattern, --tool, --arg, --errors, --sandbox, or --escalation-requested")
 	}
-	if query.Raw && (query.Role != "" || toolFilter || query.ScriptCalls) {
+	if query.Raw && (len(query.Roles) != 0 || toolFilter || query.ScriptCalls) {
 		return SearchQuery{}, errors.New("--raw cannot combine with --role, --tool, --arg, --errors, --sandbox, --escalation-requested, or --script-calls")
 	}
 	if query.Raw && query.Pattern == nil {
 		return SearchQuery{}, errors.New("--raw requires a pattern")
 	}
-	if query.Role != "" && query.Role != RoleTool && toolFilter {
-		return SearchQuery{}, fmt.Errorf("--tool, --arg, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role %s or pass --role tool", query.Role)
+	otherRoles := slices.DeleteFunc(slices.Clone(roles), func(role Role) bool { return role == RoleTool })
+	if toolFilter && len(otherRoles) != 0 {
+		return SearchQuery{}, fmt.Errorf("--tool, --arg, --errors, --sandbox, and --escalation-requested select tool calls and results, whose role is tool; drop --role %s or pass only --role tool", joinRoles(otherRoles))
 	}
 	if len(query.Args) != 0 && query.ErrorsOnly {
 		return SearchQuery{}, errors.New("--arg selects tool calls and --errors selects tool results, so they cannot combine")

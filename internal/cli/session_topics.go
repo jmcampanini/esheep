@@ -14,7 +14,7 @@ func newHarnessesTopic() *cobra.Command {
 	return newHelpTopic("harnesses", "What esheep reads for each harness", `esheep reads the sessions of five harnesses where each harness keeps them.
 This topic states which files are read for each harness and where a
 session's projects, title, archive state, and subagent marker come from.
-'sessions list', 'sessions search', and 'sessions peek' all follow it.
+'sessions list', 'sessions search', and 'sessions read' all follow it.
 
 `+sessionSinceHelp+`
 
@@ -196,7 +196,7 @@ origins and evidence.
 
 Event origin
 
-Each search hit and peek event has its own origin with "kind": unknown,
+Each search hit and read event has its own origin with "kind": unknown,
 human, agent, harness, or tool. Role describes the transcript channel, not
 human authorship.
 Assistant messages and tool calls have agent origin; results have tool origin,
