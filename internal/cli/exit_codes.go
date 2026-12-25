@@ -38,6 +38,9 @@ Every output mode reports them as diagnostics on stderr.
   'sessions peek' reports a missing session root, malformed transcript
   lines, and invalid or mismatched Cowork companion metadata.
 
+When --since skips a transcript based on its modification time, that file
+produces no read diagnostics and does not change the exit status.
+
 'sessions search' also keeps status 0 when it stops at a page limit; its
 report says how many sessions remain. 'sessions peek' keeps status 0 when
 its size cap cuts text or leaves events out; its report says so.`)

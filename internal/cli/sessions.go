@@ -18,8 +18,8 @@ including --subagents. Empty IDs fail with exit 1. Cowork accepts either its
 full scoped ID or its complete local_<id> component; the latter selects every
 matching scope. Output retains full scoped IDs. Multiple files sharing an ID
 remain separate results; no matches is a successful empty result when the scan
-completes. A session that matches --id but is left out as a subagent session
-is reported as a subagent-excluded diagnostic, which does not change complete.
+completes. When a scan finds a matching ID but excludes the session as a
+subagent, it reports subagent-excluded without changing complete.
 
 ID values cannot contain line breaks. Values use CSV quoting: to select the
 ID a"b,c, pass --id '"a""b,c"'.
@@ -39,17 +39,26 @@ strings, "path" naming the canonical transcript, "projects" as an array of
 directory paths, "archived" and "subagent" booleans, and "modified_at" as an
 RFC 3339 timestamp. "started_at" is an RFC 3339 timestamp omitted when
 unknown; "title" is a string omitted when unavailable. Sessions sort by start
-time, falling back to modification time, most recent first.
+time, falling back to modification time, most recent first. "complete"
+covers discovery and required reads. It can be true when --since skips files.
 
 Each session has an "origin" object with "kind" (unknown, human, automation,
 agent, or subagent) and, where something was recorded, "evidence".
 'esheep help origin' defines both. Text output also shows origins and
 evidence.`
 
-const sessionPeriodHelp = `--since and --until select activity by event timestamps recorded in each
-transcript. File modification time and session start do not determine period
-membership or skip candidate transcripts. An event qualifies when
-since <= timestamp < until; omitted bounds are unrestricted.
+const sessionSinceHelp = `With --since, list and search skip transcripts whose filesystem modification
+time is more than 24 hours before the resolved start of the period. The
+24-hour margin allows for clock skew. This check precedes ID lookup and
+decompression, even with --id. Skipped files produce no read diagnostics.
+Backdated files can silently hide qualifying events even when "complete" is
+true. Omit --since to check those files too. --until never skips files.`
+
+const sessionPeriodHelp = sessionSinceHelp + `
+
+In the remaining transcripts, an event qualifies when its recorded timestamp
+satisfies since <= timestamp < until. Omitted bounds are unrestricted.
+The session's start time does not affect which events qualify.
 
 Dates are inclusive local calendar days. --since starts at local midnight on
 that date; --until ends at local midnight on the next date. Day counts (7d)

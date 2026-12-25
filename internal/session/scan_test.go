@@ -52,7 +52,7 @@ func TestAdaptersStopAtRequestedEvent(t *testing.T) {
 
 func TestPeriodSearchRetainsDecoderStateFromEarlierEvents(t *testing.T) {
 	root := t.TempDir()
-	writeTranscript(t, filepath.Join(root, "tools.jsonl"), time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
+	writeTranscript(t, filepath.Join(root, "tools.jsonl"), time.Date(2026, 9, 14, 0, 0, 0, 0, time.UTC),
 		`{"type":"session_meta","timestamp":"2026-08-20T10:00:00Z","payload":{"id":"tools"}}`,
 		`{"type":"response_item","timestamp":"2026-09-13T23:59:00Z","payload":{"type":"function_call","call_id":"call","name":"shell","arguments":"retry"}}`,
 		`{"type":"response_item","timestamp":"2026-09-14T00:00:00Z","payload":{"type":"function_call_output","call_id":"call","output":"retry completed"}}`,
@@ -70,7 +70,7 @@ func TestPeriodSearchRetainsDecoderStateFromEarlierEvents(t *testing.T) {
 
 func TestCoworkPeriodRespectsEmbeddedSubagentsAndAuditTimestamp(t *testing.T) {
 	root := t.TempDir()
-	writeTranscript(t, filepath.Join(root, "scope", "group", "local_one", "audit.jsonl"), time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
+	writeTranscript(t, filepath.Join(root, "scope", "group", "local_one", "audit.jsonl"), time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC),
 		`{"type":"user","timestamp":"2026-08-20T10:00:00Z","message":{"content":"older main activity"}}`,
 		`{"type":"user","timestamp":"invalid","_audit_timestamp":"2026-09-18T12:00:00Z","parent_tool_use_id":"child","message":{"content":"child activity"}}`,
 	)

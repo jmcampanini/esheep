@@ -1,13 +1,105 @@
 package session
 
 import (
+	"bufio"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
+
+func TestTranscriptLineBoundaries(t *testing.T) {
+	const size = 64 * 1024
+	want := []string{
+		"", "a\rb", strings.Repeat("a", size-2), strings.Repeat("b", size-1),
+		strings.Repeat("c", size), strings.Repeat("d", size+1),
+		strings.Repeat("e", 2*size-2), strings.Repeat("f", 2*size-1),
+		strings.Repeat("abc", size+1), strings.Repeat("0123456789", 210000), "after", "",
+	}
+	body := strings.Join(want, "\r\n")
+	for _, compressed := range []bool{false, true} {
+		t.Run(boolName(compressed, "zstd", "plain"), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "lines.jsonl")
+			if compressed {
+				path += ".zst"
+				writeCompressedTranscript(t, path, time.Now(), body)
+			} else {
+				writeTranscript(t, path, time.Now(), body)
+			}
+
+			count := 0
+			err := forEachLine(path, func(line int, data []byte) bool {
+				count++
+				if line != count || line > len(want) || string(data) != want[line-1] {
+					t.Fatalf("unexpected line %d (%d bytes) on visit %d", line, len(data), count)
+				}
+				return true
+			})
+			if err != nil || count != len(want) {
+				t.Errorf("visited %d lines, error %v, want %d lines without error", count, err, len(want))
+			}
+		})
+	}
+}
+
+func TestReadLinesAtEndOfInput(t *testing.T) {
+	full := strings.Repeat("x", 64*1024)
+	broken := func(data string) io.Reader {
+		return io.MultiReader(strings.NewReader(data), iotest.ErrReader(io.ErrUnexpectedEOF))
+	}
+	wrapped := errors.Join(bufio.ErrBufferFull, io.ErrUnexpectedEOF)
+	failed := iotest.DataErrReader(io.MultiReader(strings.NewReader("x"), iotest.ErrReader(wrapped)))
+	for _, test := range []struct {
+		name   string
+		input  io.Reader
+		stopAt int
+		want   []string
+		err    error
+	}{
+		{name: "empty", input: strings.NewReader("")},
+		{name: "no newline", input: strings.NewReader("a\n\nb\r\r"), want: []string{"a", "", "b"}},
+		{name: "exact buffer", input: strings.NewReader(full), want: []string{full}},
+		{name: "two full buffers", input: strings.NewReader(full + full), want: []string{full + full}},
+		{name: "partial buffer", input: strings.NewReader(full + "end"), want: []string{full + "end"}},
+		{name: "error between lines", input: broken("a\n"), want: []string{"a"}, err: io.ErrUnexpectedEOF},
+		{name: "error at boundary", input: broken(full), want: []string{full}, err: io.ErrUnexpectedEOF},
+		{name: "error with data", input: iotest.DataErrReader(broken(full + "end")), want: []string{full + "end"}, err: io.ErrUnexpectedEOF},
+		{name: "wrapped buffer error", input: io.LimitReader(failed, 1), want: []string{"x"}, err: wrapped},
+		{name: "stop before next line", input: broken(full + "\nnext"), stopAt: 1, want: []string{full}},
+		{name: "stop overrides error", input: broken(full), stopAt: 1, want: []string{full}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var got []string
+			err := readLines(test.input, func(line int, data []byte) bool {
+				got = append(got, string(data))
+				return line != test.stopAt
+			})
+			if !errors.Is(err, test.err) || !slices.Equal(got, test.want) {
+				t.Errorf("read %d lines, error %v, want %d lines, error %v", len(got), err, len(test.want), test.err)
+			}
+		})
+	}
+}
+
+func TestReadLinesReusesMemory(t *testing.T) {
+	pair := "short\n" + strings.Repeat("x", 96*1024) + "\n"
+	allocations := func(pairs int) float64 {
+		input := strings.Repeat(pair, pairs)
+		return testing.AllocsPerRun(5, func() {
+			if err := readLines(strings.NewReader(input), func(int, []byte) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if few, many := allocations(2), allocations(16); many > few {
+		t.Errorf("reading 16 pairs took %v allocations, want no more than %v for 2 pairs", many, few)
+	}
+}
 
 func TestTranscriptMovedBetweenDiscoveryAndMetadata(t *testing.T) {
 	base := t.TempDir()
