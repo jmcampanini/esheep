@@ -764,15 +764,14 @@ func (q SearchQuery) matchText(e event) (string, []int, bool) {
 	return e.text, loc, loc != nil
 }
 
-// collect discovers, describes, filters, and orders the sessions in scope
-// and reports the session roots it considered. An ID names a session
-// whether or not it is a subagent, so an ID filter identifies subagent
-// transcripts too and diagnoses the matches it leaves out as subagents. A
-// transcript left out as a subagent does not claim its file, so another path
-// to that file is still collected. scriptCalls has Codex transcripts also
-// yield the commands and MCP calls a script ran without failing. The returned
-// requestedIDs holds the transcripts left out here; the caller records what
-// became of the rest.
+// collect discovers, describes, filters, and orders the sessions in scope and
+// reports the session roots it considered. An ID names a session whether or
+// not it is a subagent, so an ID filter identifies subagent transcripts too
+// and diagnoses the matches it leaves out as subagents. A transcript left
+// out as a subagent does not claim its file, so another path to that file is
+// still collected. scriptCalls has Codex transcripts also yield the commands
+// and MCP calls a script ran without failing. The returned requestedIDs holds
+// the transcripts left out here; the caller records what became of the rest.
 func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool, *requestedIDs) {
 	requested := newRequestedIDs(filter.IDs)
 	var diagnostics []Diagnostic

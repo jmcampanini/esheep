@@ -252,22 +252,19 @@ func (q ReadQuery) selectSession(sessions []located, carrying []RequestedTranscr
 	paths := make([]string, 0, len(carrying))
 	for _, transcript := range carrying {
 		note := q.unreadableNote(transcript)
-		if note != "" && transcript.Path == q.Path {
+		switch {
+		case note == "":
+			paths = append(paths, transcript.Path)
+		case transcript.Path == q.Path:
 			return located{}, fmt.Errorf("transcript %q carries ID %q but %s", q.Path, q.ID, note)
+		default:
+			paths = append(paths, fmt.Sprintf("%s (%s)", transcript.Path, note))
 		}
-		if note != "" {
-			note = " (" + note + ")"
-		}
-		paths = append(paths, transcript.Path+note)
 	}
 	if len(named) > 1 {
 		return located{}, fmt.Errorf("ID %q names %d transcripts, so read cannot choose one; pass --path with one of these: %s", q.ID, len(paths), strings.Join(paths, ", "))
 	}
 
-	incomplete := ""
-	if !complete {
-		incomplete = "; the scan was incomplete, so a transcript it missed may have the ID"
-	}
 	switch {
 	case q.Path != "" && !complete && len(paths) != 0:
 		return located{}, fmt.Errorf("the scan was incomplete, so it could not confirm that --path %q has ID %q; the diagnostics name what could not be read, and these transcripts have the ID: %s", q.Path, q.ID, strings.Join(paths, ", "))
@@ -278,6 +275,10 @@ func (q ReadQuery) selectSession(sessions []located, carrying []RequestedTranscr
 	case q.Path != "":
 		return located{}, fmt.Errorf("--path %q is not a discovered transcript with ID %q; no discovered transcript has that ID", q.Path, q.ID)
 	case len(paths) != 0:
+		incomplete := ""
+		if !complete {
+			incomplete = "; the scan was incomplete, so a transcript it missed may have the ID"
+		}
 		return located{}, fmt.Errorf("ID %q names no session that can be read: %s%s", q.ID, strings.Join(paths, ", "), incomplete)
 	case !complete:
 		return located{}, fmt.Errorf("ID %q was not seen, but the scan was incomplete, so it may exist; the diagnostics name what could not be read", q.ID)
@@ -344,26 +345,27 @@ func (q ReadQuery) explainMissing(entry located, unmatched []LineRange, withheld
 		childRoles := rolesOn(lines, withheld.child)
 		otherRoles := rolesOn(lines, withheld.otherRole)
 		scriptRoles := rolesOn(lines, withScriptCalls)
-		missing := MissingLines{Lines: lines.String()}
+		var reason MissingLinesReason
+		var message string
 		switch {
 		case slices.ContainsFunc(childRoles, selected):
-			missing.Reason, missing.Message = MissingNeedsSubagents, "child activity; add --subagents"
+			reason, message = MissingNeedsSubagents, "child activity; add --subagents"
 		case slices.ContainsFunc(scriptRoles, selected):
-			missing.Reason, missing.Message = MissingNeedsScriptCalls, "a script's call; add --script-calls"
+			reason, message = MissingNeedsScriptCalls, "a script's call; add --script-calls"
 		case len(otherRoles) != 0:
-			missing.Reason, missing.Message = MissingNeedsRole, "only events of other roles; add --role "+joinRoles(otherRoles)
+			reason, message = MissingNeedsRole, "only events of other roles; add --role "+joinRoles(otherRoles)
 		case len(childRoles) != 0:
-			missing.Reason, missing.Message = MissingNeedsSubagentsAndRole, "child activity of other roles; add --subagents and --role "+joinRoles(childRoles)
+			reason, message = MissingNeedsSubagentsAndRole, "child activity of other roles; add --subagents and --role "+joinRoles(childRoles)
 		case len(scriptRoles) != 0:
-			missing.Reason, missing.Message = MissingNeedsScriptCallsAndRole, "a script's call of another role; add --script-calls and --role "+joinRoles(scriptRoles)
+			reason, message = MissingNeedsScriptCallsAndRole, "a script's call of another role; add --script-calls and --role "+joinRoles(scriptRoles)
 		case lines.First > lastLine:
-			missing.Reason, missing.Message = MissingPastEnd, fmt.Sprintf("past the end; the transcript ends at line %d", lastLine)
+			reason, message = MissingPastEnd, fmt.Sprintf("past the end; the transcript ends at line %d", lastLine)
 		case lines.Last > lastLine:
-			missing.Reason, missing.Message = MissingNotDecodedAndPastEnd, fmt.Sprintf("not a decoded event, and the transcript ends at line %d; %s", lastLine, rawSearchHint)
+			reason, message = MissingNotDecodedAndPastEnd, fmt.Sprintf("not a decoded event, and the transcript ends at line %d; %s", lastLine, rawSearchHint)
 		default:
-			missing.Reason, missing.Message = MissingNotDecoded, "not a decoded event; "+rawSearchHint
+			reason, message = MissingNotDecoded, "not a decoded event; "+rawSearchHint
 		}
-		explained = append(explained, missing)
+		explained = append(explained, MissingLines{Lines: lines.String(), Message: message, Reason: reason})
 	}
 	return explained, nil
 }

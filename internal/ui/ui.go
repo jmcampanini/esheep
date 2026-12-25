@@ -20,8 +20,8 @@ import (
 )
 
 // WriteSessionList writes a human session inventory table, after a line
-// counting the sessions a limit left out, if any, then a line for each
-// requested ID it does not list and the matched and searched counts.
+// counting the sessions a limit left out, if any. After the table come a line
+// for each requested ID and the matched and searched counts.
 func WriteSessionList(writer io.Writer, report session.ListReport, color bool) error {
 	if report.OmittedSessions > 0 {
 		if _, err := fmt.Fprintf(writer, "Showing %d of %d sessions; %d omitted by --limit.\n",
@@ -69,11 +69,11 @@ func WriteSessionListJSON(writer io.Writer, report session.ListReport) error {
 }
 
 // WriteSessionSearch writes a summary of the whole search, with a line for
-// each requested ID that did not match, then the page's
-// matching sessions grouped with their hits, each hit addressed as a line
-// number within the canonical transcript path and followed by its text when
-// the report carries it. fromEnd says the page kept each session's last hits,
-// so the hits it left out come earlier in the transcript.
+// each requested ID, then the page's matching sessions grouped with their
+// hits, each hit addressed as a line number within the canonical transcript
+// path and followed by its text when the report carries it. fromEnd says the
+// page kept each session's last hits, so the hits it left out come earlier in
+// the transcript.
 func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd bool) error {
 	omitted := "more"
 	if fromEnd {
