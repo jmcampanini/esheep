@@ -103,9 +103,6 @@ func (p RequestPage) Resolve() (Page, error) {
 	if p.All && p.FromEnd {
 		return Page{}, errors.New("--all returns every hit, so it cannot combine with --from-end")
 	}
-	if p.All && p.MaxBytes != nil {
-		return Page{}, errors.New("--all returns each hit's whole text, so it cannot combine with --max-bytes")
-	}
 	if p.MaxBytes != nil && !p.FullText {
 		return Page{}, errors.New("--max-bytes caps the text --full-text returns, so it requires --full-text")
 	}
