@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-// searchPageText runs a search, takes one page of it, and reads that page's
-// text, as 'sessions search --full-text' does.
+// searchPageText rereads the hits on a bounded page.
 func searchPageText(roots Roots, query SearchQuery, page Page, maxBytes int) SearchReport {
 	return Search(context.Background(), roots, Filter{}, query).Paginate(page).ReadText(context.Background(), query, maxBytes)
 }
@@ -64,7 +63,33 @@ func TestReadTextCutsAtTheCapOnARuneBoundary(t *testing.T) {
 	}
 }
 
-func TestReadTextKeepsRawLinesAcrossBufferRefills(t *testing.T) {
+func TestCaptureTextAfterCursorKeepsGlobalCounts(t *testing.T) {
+	root := t.TempDir()
+	when := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	for _, name := range []string{"a", "b", "c"} {
+		writeTranscript(t, filepath.Join(root, name+".jsonl"), when, `{"type":"user","message":{"content":"héllo wörld"}}`)
+	}
+	after := Cursor{Path: filepath.Join(root, "b.jsonl"), SortTime: when}
+	query := SearchQuery{Pattern: regexp.MustCompile("llo"), CaptureText: &TextCapture{After: after, MaxBytes: 2}}
+	report := Search(t.Context(), Roots{Claude: root}, Filter{Harnesses: []Harness{HarnessClaude}}, query)
+	if !report.Complete || len(report.Sessions) != 3 || len(report.Sources) != 1 || report.Sources[0].MatchedSessions != 3 {
+		t.Fatalf("want all three matches in the scan, got %+v", report)
+	}
+	for _, match := range report.Sessions[:2] {
+		if hit := match.Hits[0]; hit.Text != "" || hit.TextCut || hit.TextBytes != 0 {
+			t.Errorf("captured text before or at cursor: %+v", hit)
+		}
+	}
+	page := report.Paginate(Page{After: after})
+	if page.MatchedSessions != 3 || page.MatchedHits != 3 || len(page.Sessions) != 1 || page.Sessions[0].ID != "c" {
+		t.Fatalf("want only c and totals for three sessions, got %+v", page)
+	}
+	if hit := page.Sessions[0].Hits[0]; hit.Text != "h" || !hit.TextCut || hit.TextBytes != 13 || hit.Excerpt != "héllo wörld" {
+		t.Errorf("want the full match with text cut on a rune boundary, got %+v", hit)
+	}
+}
+
+func TestFullTextSurvivesBufferRefills(t *testing.T) {
 	root := t.TempDir()
 	lines := []string{
 		`{"type":"progress","note":"compacting"}`,
@@ -72,16 +97,30 @@ func TestReadTextKeepsRawLinesAcrossBufferRefills(t *testing.T) {
 		"compacting " + strings.Repeat("b", 80*1024),
 		"compacting done",
 	}
-	writeTranscript(t, filepath.Join(root, "project", "session.jsonl"), time.Now(), lines...)
 
-	report := searchPageText(Roots{Claude: root}, SearchQuery{Pattern: regexp.MustCompile("compacting"), Raw: true}, Page{}, 0)
-
-	if !report.Complete || len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != len(lines) {
-		t.Fatalf("search returned %d hits, want %d", report.MatchedHits, len(lines))
-	}
-	for i, hit := range report.Sessions[0].Hits {
-		if hit.Line != i+1 || hit.Text != lines[i] {
-			t.Errorf("raw hit %d did not retain its undecoded line", i+1)
+	roots := Roots{Claude: root}
+	for _, raw := range []bool{true, false} {
+		var records []string
+		for _, line := range lines {
+			if !raw {
+				line = claudeUserLine(t, line)
+			}
+			records = append(records, line)
+		}
+		writeTranscript(t, filepath.Join(root, "project", "session.jsonl"), time.Now(), records...)
+		query := SearchQuery{Pattern: regexp.MustCompile("compacting"), Raw: raw}
+		page := searchPageText(roots, query, Page{Limit: 1}, 0)
+		query.CaptureText = &TextCapture{}
+		all := Search(t.Context(), roots, Filter{}, query)
+		for name, report := range map[string]SearchReport{"page": page, "all": all} {
+			if !report.Complete || len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != len(lines) {
+				t.Fatalf("%s raw=%v returned %d hits, want %d", name, raw, report.MatchedHits, len(lines))
+			}
+			for i, hit := range report.Sessions[0].Hits {
+				if hit.Line != i+1 || hit.Text != lines[i] {
+					t.Errorf("%s raw=%v hit %d did not retain its text", name, raw, i+1)
+				}
+			}
 		}
 	}
 }

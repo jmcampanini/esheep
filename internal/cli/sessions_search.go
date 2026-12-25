@@ -63,17 +63,20 @@ and a cursor that names no remaining position returns an empty page. To see
 more hits from one session, select it with --id and raise --hit-limit.
 Stopping at a limit exits 0.
 
---full-text adds the complete recorded text of every returned hit, the text
-'sessions peek' prints for that event. The page is chosen first and only its
-transcripts are read again, so the limits bound the work. Each hit's text is
-cut at --max-bytes bytes (default 24000) at a UTF-8 boundary. --max-bytes
-requires --full-text and must be at least 1. --all returns every hit's text
-whole and cannot combine with --max-bytes. A raw hit's text is its undecoded
-line. Each returned hit is matched again in that second read and reported
-as it is then. The first read alone decides --since and --until membership
-and whether embedded child events are included. When a returned hit is no
-longer a match on its line, that session is reported as a transcript-read
-diagnostic and its hits keep only their excerpts.
+--full-text adds the recorded text of every returned hit. A raw hit's text
+is its undecoded line. With --all, search keeps the whole text it encounters
+while matching. It does not reopen transcripts to check for later edits or
+deletions. The search is not an atomic snapshot. --all cannot combine with
+--max-bytes.
+
+Without --all, --full-text reads only the selected page's transcripts again
+and reports each hit as it matches on that second read. The first read alone
+decides --since and --until membership and whether embedded child events are
+included. If a transcript cannot be read again or a hit no longer matches on
+its line, search reports transcript-read, keeps only that session's excerpts
+and marks the report incomplete. Each hit's text is cut at --max-bytes bytes
+(default 24000) at a UTF-8 boundary. --max-bytes requires --full-text and
+must be at least 1.
 
 Two searches read the first user event and the last assistant event of each
 session on a page, which is how most sessions began and ended. Where a
@@ -267,8 +270,11 @@ and shows origin and recorded call IDs.`,
 			if err != nil {
 				return err
 			}
+			if all && page.FullText {
+				query.CaptureText = &session.TextCapture{After: page.After, MaxBytes: page.MaxTextBytes}
+			}
 			report := operations.sessionSearch(command.Context(), sessionRoots(loaded), filter, query).Paginate(page)
-			if page.FullText {
+			if !all && page.FullText {
 				report = report.ReadText(command.Context(), query, page.MaxTextBytes)
 			}
 

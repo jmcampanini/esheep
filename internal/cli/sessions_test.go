@@ -306,6 +306,69 @@ func TestSessionsSearchFullTextReadsTheReturnedHits(t *testing.T) {
 	}
 }
 
+func TestSessionsSearchFullTextAfterTranscriptChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		flags   []string
+		rewrite bool
+		want    string
+		code    int
+	}{
+		{name: "all after deletion", flags: []string{"--all"}, want: "\n    needle before\n"},
+		{name: "all after edit", flags: []string{"--all", "--json"}, rewrite: true, want: "needle before"},
+		{name: "raw after deletion", flags: []string{"--all", "--raw"}, want: "\n    " + `{"type":"user","message":{"content":"needle before"}}` + "\n"},
+		{name: "page after edit", flags: []string{"--limit", "1", "--json"}, rewrite: true, want: "needle after"},
+		{name: "page after deletion", want: "needle before", code: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "session.jsonl")
+			write := func(text string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(`{"type":"user","message":{"content":"`+text+`"}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("needle before")
+			load := func(config.LoadOptions) (config.LoadResult, error) {
+				return config.LoadResult{ResolvedSessions: config.ResolvedSessions{Claude: root}}, nil
+			}
+			operations := commandOperations{sessionSearch: func(ctx context.Context, roots session.Roots, filter session.Filter, query session.SearchQuery) session.SearchReport {
+				report := session.Search(ctx, roots, filter, query)
+				if tc.rewrite {
+					write("needle after")
+				} else if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				return report
+			}}
+			args := append([]string{"sessions", "search", "needle", "--harness", "claude", "--full-text"}, tc.flags...)
+			code, stdout, stderr := runCommandWithOperations(t, load, operations, args...)
+			if code != tc.code {
+				t.Fatalf("want %q and exit %d, got %d, %q, %q", tc.want, tc.code, code, stdout, stderr)
+			}
+			if slices.Contains(tc.flags, "--json") {
+				var report session.SearchReport
+				if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+					t.Fatal(err)
+				}
+				if !report.Complete || len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != 1 || report.Sessions[0].Hits[0].Text != tc.want {
+					t.Fatalf("want one hit with text %q, got %+v", tc.want, report)
+				}
+			} else if !strings.Contains(stdout, tc.want) {
+				t.Fatalf("want %q in %q", tc.want, stdout)
+			}
+			if tc.code == 1 {
+				if !strings.Contains(stderr, "transcript-read") || strings.Contains(stdout, "\n    needle before\n") {
+					t.Errorf("want incomplete with excerpt only, got %d, %q, %q", code, stdout, stderr)
+				}
+			} else if stderr != "" {
+				t.Errorf("unexpected diagnostics: %s", stderr)
+			}
+		})
+	}
+}
+
 func TestSessionsUntilDateEndsAtNextLocalMidnight(t *testing.T) {
 	var got session.Filter
 	operations := commandOperations{

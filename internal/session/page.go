@@ -20,8 +20,8 @@ const (
 // returns every remaining session and a zero HitLimit every hit in each; a
 // zero After starts at the first session. FromEnd keeps each session's last
 // HitLimit hits instead of its first. FullText asks for each returned hit's
-// recorded text, which SearchReport.ReadText supplies, cut at MaxTextBytes
-// bytes unless that is zero. MaxTextBytes is zero without FullText.
+// recorded text, cut at MaxTextBytes bytes unless that is zero.
+// MaxTextBytes is zero without FullText.
 type Page struct {
 	After        Cursor
 	FromEnd      bool
