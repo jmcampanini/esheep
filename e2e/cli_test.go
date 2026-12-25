@@ -660,3 +660,45 @@ func TestUnknownEscalationIsVisibleInText(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchSelectsCallsByDecodedArguments(t *testing.T) {
+	home := filepath.Join(workDir, "decoded-arguments")
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	writeSessionTranscript(t, filepath.Join(home, ".claude", "projects", "project", "sample.jsonl"),
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","id":"one","input":{"skill":"pr-loop","args":"first, second"}}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","id":"two","input":{"skill":"pr-loop","args":"third"}}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","id":"three","input":{"command":"echo '{\"skill\":\"pr-loop\"}'\ngit status"}}]}}`)
+	for _, test := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{name: "argument", args: []string{"--tool", "Skill", "--arg", "skill=pr-loop"}, want: []string{`{"skill":"pr-loop","args":"first, second"}`, `{"skill":"pr-loop","args":"third"}`}},
+		{name: "repeated argument with a comma", args: []string{"--arg", "skill=pr-loop", "--arg", "args=first, second"}, want: []string{`{"skill":"pr-loop","args":"first, second"}`}},
+		{name: "pattern after a newline", args: []string{`\bgit status`}, want: []string{`{"command":"echo '{\"skill\":\"pr-loop\"}'\ngit status"}`}},
+	} {
+		for _, page := range []string{"--limit=1", "--all"} {
+			t.Run(test.name+page, func(t *testing.T) {
+				result := runEsheep(t, env, append([]string{"sessions", "search", "--harness", "claude", "--full-text", "--json", page}, test.args...)...)
+				assertSuccess(t, result)
+				var report struct {
+					Sessions []struct {
+						Hits []struct {
+							Text string `json:"text"`
+						} `json:"hits"`
+					} `json:"sessions"`
+				}
+				if err := json.Unmarshal([]byte(result.stdout), &report); err != nil || len(report.Sessions) != 1 {
+					t.Fatalf("search = %s, %v; want one session", result.stdout, err)
+				}
+				var got []string
+				for _, hit := range report.Sessions[0].Hits {
+					got = append(got, hit.Text)
+				}
+				if !slices.Equal(got, test.want) {
+					t.Errorf("texts = %q, want %q", got, test.want)
+				}
+			})
+		}
+	}
+}

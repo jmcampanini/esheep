@@ -271,7 +271,7 @@ func claudeAssistantEvents(items []claudeContentItem, base event, calls claudeCa
 				calls[item.ID] = claudeCall{name: item.Name, sandbox: e.sandbox}
 			}
 			e.callID, e.kind = item.ID, KindToolCall
-			e.role, e.tool, e.text = RoleTool, item.Name, compactJSON(item.Input)
+			e.role, e.tool, e.text, e.structured = RoleTool, item.Name, compactJSON(item.Input), true
 			if !visit(e) {
 				return false
 			}

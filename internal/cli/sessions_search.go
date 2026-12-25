@@ -12,6 +12,7 @@ import (
 
 func newSessionsSearchCommand(load configLoader, operations commandOperations) *cobra.Command {
 	var all bool
+	var argFilters []string
 	var cursor string
 	var errorsOnly bool
 	var escalationRequested bool
@@ -38,10 +39,21 @@ esheep decodes every transcript line before matching, so the pattern runs
 against what was actually said or done, not escaped JSON: user text,
 assistant text, and tool calls and results (tool arguments and output). The
 pattern is a case-insensitive Go regular expression and is optional when
---tool, --errors, --sandbox, or --escalation-requested selects events.
+--tool, --arg, --errors, --sandbox, or --escalation-requested selects events.
 An empty pattern fails with exit 1. Use '.' to select every event that has
-text. A hit carries an excerpt of the event. --full-text adds the event's
-recorded text, and 'sessions peek' prints a hit with the events around it.
+text to match. A hit carries an excerpt of the event. --full-text adds the
+event's recorded text, and 'sessions peek' prints a hit with the events
+around it.
+
+In a tool call with structured arguments, the pattern is matched against each
+argument name and each value on its own, at any depth. Strings are decoded, so
+a newline in a command is a real newline. A match never spans a name and its
+value or two values. Numbers and booleans match as recorded. Null values and
+empty objects and arrays have nothing to match. A call is one hit however many
+of its names and values match. Its excerpt is the first value that matches,
+or the first name when no value does. Its recorded text is still the whole
+arguments as JSON. Plain-text input, such as a Codex exec script, is matched
+as text and never parsed as JSON.
 
 --id limits which sessions are searched. A pattern or tool filter is still
 required. 'sessions list' with --id locates a session without searching its
@@ -101,8 +113,21 @@ which sessions a search left out. A page holds --limit sessions, so raise
 calls of and results from one tool. --errors keeps only tool results whose
 grammar flags a failure. All tool filters require role tool when --role is
 given. --raw matches undecoded lines and cannot combine with --role,
---tool, --errors, --sandbox, --escalation-requested, --script-calls, --since,
-or --until.
+--tool, --arg, --errors, --sandbox, --escalation-requested, --script-calls,
+--since, or --until.
+
+--arg PATH=VALUE selects tool calls, never results, whose structured arguments
+hold exactly VALUE at PATH. The comparison is case-sensitive and by text, so
+count=3 matches both 3 and "3". Null, objects, and arrays never match. PATH
+starts at the root of the arguments. Dots separate object keys and [0] is an
+array index, as in items[0].name=x; digits without brackets are a key. Put a
+key that contains dots or other special characters in double quotes, as in
+'"a.b".c=x', where \" and \\ are the only escapes. PATH ends at the first =
+outside a quoted key, and VALUE can be empty. Repeat --arg to require every
+one on the same call. Add --tool or a pattern to narrow the same calls
+further. --arg cannot combine with --errors, which selects results. A
+plain-text script never satisfies --arg, and neither does JSON that a command
+only prints.
 
 --sandbox inside, outside, or unknown selects command calls by recorded
 execution. --escalation-requested selects calls that explicitly ask for more
@@ -200,10 +225,11 @@ matching events this page left out. Each hit contains "line", the 1-based
 transcript line number; "role", the event role; "kind", one of message,
 tool_call, tool_result, or raw; and "excerpt", a window of up to 160 bytes
 starting up to 40 bytes before the match, expanded to UTF-8 boundaries with
-whitespace collapsed and ellipses marking omitted text. Without a text match
-the window starts at the beginning. "tool" names a known tool, "timestamp"
-is an RFC 3339 event time when known, and "error": true appears only for a
-known tool failure.
+whitespace collapsed and ellipses marking omitted text. In structured
+arguments the window covers only the name or value that matched. Without a
+text match the window starts at the beginning. "tool" names a known tool,
+"timestamp" is an RFC 3339 event time when known, and "error": true appears
+only for a known tool failure.
 With --full-text a hit also contains "text", omitted when the event recorded
 no text or the cap is smaller than its first character. "text_cut": true
 appears when the cap cut the text, with "text_bytes", the size of the whole
@@ -239,6 +265,8 @@ and shows origin and recorded call IDs.`,
   esheep sessions search timeout --exclude-id SESSION_ID,OTHER_ID
   esheep sessions search . --id SESSION_ID --hit-limit 50
   esheep sessions search --errors --since 7d --json
+  esheep sessions search --tool Skill --arg skill=pr-loop
+  esheep sessions search '\bgit push' --tool Bash --arg run_in_background=true
   esheep sessions search --sandbox outside --escalation-requested --json
   esheep sessions search . --role user --hit-limit 1 --full-text --json
   esheep sessions search . --role user --all --full-text --max-bytes 3000 --json
@@ -253,7 +281,7 @@ and shows origin and recorded call IDs.`,
 				return errors.New("--sandbox must be inside, outside, or unknown")
 			}
 			requestQuery := session.RequestQuery{
-				Errors: errorsOnly, EscalationRequested: escalationRequested, Sandbox: sandbox,
+				Args: argFilters, Errors: errorsOnly, EscalationRequested: escalationRequested, Sandbox: sandbox,
 				Pattern: strings.Join(args, ""), Raw: raw, Role: role, ScriptCalls: scriptCalls, Tool: tool,
 			}
 			filter, query, err := session.ResolveSearch(requestFilter, requestQuery)
@@ -308,6 +336,7 @@ and shows origin and recorded call IDs.`,
 	}
 	registerSessionFilterFlags(command, &filterFlags)
 	command.Flags().BoolVar(&all, "all", false, "return every matching session and hit, with no default cap on --full-text")
+	command.Flags().StringArrayVar(&argFilters, "arg", nil, "limit to tool calls whose argument at PATH is exactly VALUE, as PATH=VALUE; repeat to require all")
 	command.Flags().StringVar(&cursor, "cursor", "", "return the sessions after the page that printed this cursor")
 	command.Flags().BoolVar(&escalationRequested, "escalation-requested", false, "select explicit requests for additional access (false disables this filter)")
 	command.Flags().StringVar(&sandbox, "sandbox", "", "filter command execution (inside, outside, unknown)")

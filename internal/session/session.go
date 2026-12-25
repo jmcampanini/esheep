@@ -65,8 +65,10 @@ func ParseRole(value string) (Role, error) {
 	}
 }
 
-// event is one interpreted transcript record component. textless names the
-// types of a tool result's recorded content blocks that text does not carry.
+// event is one interpreted transcript record component. structured marks a
+// tool call whose text its grammar records as JSON arguments rather than as
+// plain text such as a script. textless names the types of a tool result's
+// recorded content blocks that text does not carry.
 type event struct {
 	callID       string
 	failed       bool
@@ -76,6 +78,7 @@ type event struct {
 	parentCallID string
 	role         Role
 	sandbox      *Sandbox
+	structured   bool
 	subagent     bool
 	text         string
 	textless     []string
@@ -314,11 +317,14 @@ func (ids idFilter) matches(names ...string) bool {
 }
 
 // SearchQuery selects events within a session transcript. A nil Pattern
-// matches every event that passes the structural criteria. Raw matches
+// matches every event that passes the structural criteria. In a tool call's
+// structured input, Pattern matches one decoded name or scalar at a time. Args
+// selects the calls that satisfy every filter in it. Raw matches
 // Pattern against undecoded transcript lines and ignores the structural
 // criteria. ScriptCalls also considers the commands and MCP calls a Codex
 // script ran without failing.
 type SearchQuery struct {
+	Args                []ArgFilter
 	CaptureText         *TextCapture
 	ErrorsOnly          bool
 	EscalationRequested bool
@@ -649,17 +655,14 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 	if query.ErrorsOnly && !e.failed {
 		return Hit{}, false
 	}
-	var loc []int
-	if query.Pattern != nil {
-		loc = query.prefixes.findIndex(query.Pattern, e.text)
-		if loc == nil {
-			return Hit{}, false
-		}
+	text, loc, ok := query.matchText(e)
+	if !ok {
+		return Hit{}, false
 	}
 	return Hit{
 		CallID:       e.callID,
 		Error:        e.failed,
-		Excerpt:      excerpt(e.text, loc),
+		Excerpt:      excerpt(text, loc),
 		Kind:         e.kind,
 		Line:         e.line,
 		Origin:       e.origin,
@@ -669,6 +672,24 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 		Timestamp:    e.timestamp,
 		Tool:         e.tool,
 	}, true
+}
+
+// matchText applies the pattern and argument filters to an event. It returns
+// the text to excerpt and the pattern's location in it.
+func (q SearchQuery) matchText(e event) (string, []int, bool) {
+	if q.Pattern == nil && len(q.Args) == 0 {
+		return e.text, nil, true
+	}
+	if e.structured {
+		if m, ok := q.matchInput(e.text); ok {
+			return m.text, m.loc, m.matched()
+		}
+	}
+	if len(q.Args) != 0 {
+		return "", nil, false
+	}
+	loc := q.prefixes.findIndex(q.Pattern, e.text)
+	return e.text, loc, loc != nil
 }
 
 // collect discovers, describes, filters, and orders the sessions in scope and
