@@ -16,8 +16,9 @@ comma-separated IDs to select any of them; all other filters still apply,
 including --subagents. Empty IDs fail with exit 1. Cowork accepts either its
 full scoped ID or its complete local_<id> component; the latter selects every
 matching scope. Output retains full scoped IDs. Multiple files sharing an ID
-remain separate results. A completed scan that returns no session for an ID
-exits 0; the report says what became of each requested ID, as described below.
+remain separate results; 'sessions read --path' selects one of them. A
+completed scan that returns no session for an ID exits 0; the report says what
+became of each requested ID, as described below.
 When a scan finds a matching ID but excludes the session as a subagent, it
 also reports subagent-excluded without changing complete.
 

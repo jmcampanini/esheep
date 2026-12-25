@@ -499,6 +499,8 @@ func TestSessionsInvalidValuesFailBeforeConfiguration(t *testing.T) {
 		{name: "raw with script calls", args: []string{"sessions", "search", "x", "--raw", "--script-calls"}},
 		{name: "read without ID", args: []string{"sessions", "read", "--line", "4"}},
 		{name: "read empty line", args: []string{"sessions", "read", "--id", "session", "--line", ""}},
+		{name: "read path without ID", args: []string{"sessions", "read", "--path", "/roots/claude/p/abc.jsonl"}},
+		{name: "read empty path", args: []string{"sessions", "read", "--id", "session", "--path", ""}},
 		{name: "read empty role", args: []string{"sessions", "read", "--id", "session", "--role", ""}},
 		{name: "search empty role", args: []string{"sessions", "search", "x", "--role", ""}},
 		{name: "read zero event cap", args: []string{"sessions", "read", "--id", "session", "--max-event-bytes", "0"}},
@@ -617,7 +619,7 @@ func TestSessionsReadPassesQueryAndWritesEvents(t *testing.T) {
 
 	code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations,
 		"sessions", "read", "--id", "abc", "--line", "4,9-12", "--line", "20", "--context", "2", "--max-bytes", "900", "--max-event-bytes", "60",
-		"--role", "user,tool", "--role", "assistant", "--subagents", "--script-calls")
+		"--role", "user,tool", "--role", "assistant", "--subagents", "--script-calls", "--path", "/roots/claude/p/abc.jsonl")
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
@@ -626,7 +628,7 @@ func TestSessionsReadPassesQueryAndWritesEvents(t *testing.T) {
 	if wantRoles := []session.Role{session.RoleUser, session.RoleTool, session.RoleAssistant}; !slices.Equal(gotQuery.Roles, wantRoles) {
 		t.Errorf("roles = %v, want %v", gotQuery.Roles, wantRoles)
 	}
-	if gotQuery.ID != "abc" || gotQuery.Context != 2 || gotQuery.MaxBytes != 900 || gotQuery.MaxEventBytes != 60 || !gotQuery.IncludeSubagents || !gotQuery.ScriptCalls || !slices.Equal(gotQuery.Lines, wantLines) {
+	if gotQuery.ID != "abc" || gotQuery.Path != "/roots/claude/p/abc.jsonl" || gotQuery.Context != 2 || gotQuery.MaxBytes != 900 || gotQuery.MaxEventBytes != 60 || !gotQuery.IncludeSubagents || !gotQuery.ScriptCalls || !slices.Equal(gotQuery.Lines, wantLines) {
 		t.Errorf("query = %+v", gotQuery)
 	}
 	if gotRoots.Claude != "/roots/claude" || gotRoots.Pi != "/roots/pi" {
@@ -669,6 +671,33 @@ func TestSessionsReadIncompleteKeepsEventsAndExitsNonzero(t *testing.T) {
 	}
 	if want := "esheep: session read is incomplete\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+func TestSessionsReadPartialKeepsEventsAndCountsMissingLines(t *testing.T) {
+	for _, test := range []struct {
+		complete bool
+		want     string
+	}{
+		{complete: true, want: "esheep: session read is partial: 1 of 3 --line values selected no event\n"},
+		{complete: false, want: "esheep: session read is incomplete and partial: 1 of 3 --line values selected no event\n"},
+	} {
+		operations := commandOperations{
+			sessionRead: func(context.Context, session.Roots, session.ReadQuery) (session.ReadReport, error) {
+				return session.ReadReport{
+					Complete:     test.complete,
+					Events:       []session.Event{{Line: 1, Position: 1, Role: session.RoleUser, Text: "readable"}},
+					MissingLines: []session.MissingLines{{Lines: "9", Message: "past the end; the transcript ends at line 1", Reason: session.MissingPastEnd}},
+					Partial:      true,
+				}, nil
+			},
+		}
+
+		code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations, "sessions", "read", "--id", "abc", "--line", "1,9", "--line", "1-", "--json")
+
+		if code != 1 || stderr != test.want || !json.Valid([]byte(stdout)) || !strings.Contains(stdout, `"text":"readable"`) {
+			t.Errorf("exit = %d, stderr = %q, stdout = %q; want exit 1, %q, and the events", code, stderr, stdout, test.want)
+		}
 	}
 }
 

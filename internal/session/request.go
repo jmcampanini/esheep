@@ -58,6 +58,7 @@ type RequestRead struct {
 	Lines         []string
 	MaxBytes      *int
 	MaxEventBytes *int
+	Path          *string
 	Roles         []string
 	ScriptCalls   bool
 	Subagents     bool
@@ -68,6 +69,9 @@ type RequestRead struct {
 func (r RequestRead) Resolve() (ReadQuery, error) {
 	if r.ID == "" {
 		return ReadQuery{}, errors.New("read requires --id")
+	}
+	if r.Path != nil && *r.Path == "" {
+		return ReadQuery{}, errors.New("--path must not be empty")
 	}
 	if r.Context < 0 {
 		return ReadQuery{}, errors.New("--context must not be negative")
@@ -98,6 +102,9 @@ func (r RequestRead) Resolve() (ReadQuery, error) {
 	}
 	if r.MaxEventBytes != nil {
 		query.MaxEventBytes = *r.MaxEventBytes
+	}
+	if r.Path != nil {
+		query.Path = *r.Path
 	}
 	for _, value := range r.Lines {
 		lines, err := ParseLineRange(value)

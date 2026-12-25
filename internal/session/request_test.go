@@ -137,13 +137,19 @@ func TestRequestReadResolve(t *testing.T) {
 		t.Errorf("roles = %v, error %v; want tool and user once each", roles.Roles, err)
 	}
 
-	zero := 0
+	if pathed, err := (RequestRead{ID: "abc", Path: &base.ID}).Resolve(); err != nil || pathed.Path != "abc" {
+		t.Errorf("path = %q, error %v; want it kept as given", pathed.Path, err)
+	}
+
+	empty, zero := "", 0
 	for _, test := range []struct {
 		name    string
 		request RequestRead
 		want    string
 	}{
 		{name: "no ID", request: RequestRead{Lines: []string{"4"}}, want: "read requires --id"},
+		{name: "path without ID", request: RequestRead{Path: &base.ID}, want: "read requires --id"},
+		{name: "empty path", request: RequestRead{ID: "abc", Path: &empty}, want: "--path must not be empty"},
 		{name: "context without lines", request: RequestRead{Context: 1, ID: "abc"}, want: "--context adds events around the --line events, so it requires --line"},
 		{name: "unknown role", request: RequestRead{ID: "abc", Roles: []string{"user", "system"}}, want: `unknown role "system" (expected user, assistant, or tool)`},
 		{name: "zero event cap", request: RequestRead{ID: "abc", MaxEventBytes: &zero}, want: "--max-event-bytes must be at least 1"},

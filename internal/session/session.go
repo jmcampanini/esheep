@@ -466,7 +466,7 @@ type located struct {
 // List inventories historical sessions under the configured roots, most
 // recently started first.
 func List(ctx context.Context, roots Roots, filter Filter) ListReport {
-	sessions, _, diagnostics, complete, requested := collectRequested(ctx, roots, filter, false)
+	sessions, _, diagnostics, complete, requested := collect(ctx, roots, filter, false)
 	report := ListReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period()}
 	if !filter.hasPeriod() {
 		for _, entry := range sessions {
@@ -562,7 +562,7 @@ func qualifiesInPeriod(entry located, filter Filter) periodScan {
 // at least one matching event, most recently started first. Paginate selects
 // a bounded part of the report.
 func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) SearchReport {
-	sessions, sources, diagnostics, complete, requested := collectRequested(ctx, roots, filter, query.ScriptCalls)
+	sessions, sources, diagnostics, complete, requested := collect(ctx, roots, filter, query.ScriptCalls)
 	report := SearchReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), Sources: sources}
 	if !query.Raw && query.Pattern != nil {
 		query.prefixes = newPrefixFilter(query.Pattern)
@@ -764,14 +764,8 @@ func (q SearchQuery) matchText(e event) (string, []int, bool) {
 	return e.text, loc, loc != nil
 }
 
-// collect is collectRequested for a caller that reports no requested IDs.
-func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool) {
-	sessions, sources, diagnostics, complete, _ := collectRequested(ctx, roots, filter, scriptCalls)
-	return sessions, sources, diagnostics, complete
-}
-
-// collectRequested discovers, describes, filters, and orders the sessions in
-// scope and reports the session roots it considered. An ID names a session
+// collect discovers, describes, filters, and orders the sessions in scope
+// and reports the session roots it considered. An ID names a session
 // whether or not it is a subagent, so an ID filter identifies subagent
 // transcripts too and diagnoses the matches it leaves out as subagents. A
 // transcript left out as a subagent does not claim its file, so another path
@@ -779,7 +773,7 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 // yield the commands and MCP calls a script ran without failing. The returned
 // requestedIDs holds the transcripts left out here; the caller records what
 // became of the rest.
-func collectRequested(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool, *requestedIDs) {
+func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool, *requestedIDs) {
 	requested := newRequestedIDs(filter.IDs)
 	var diagnostics []Diagnostic
 	selectedRoots := harnessRoots(roots, filter.Harnesses, scriptCalls)

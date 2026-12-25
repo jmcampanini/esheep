@@ -121,12 +121,26 @@ func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd b
 // WriteSessionRead writes one session's selected events with their text,
 // each addressed as a line number within the canonical transcript path. A
 // count stands in wherever the session's other events are not shown, and the
-// last line reports what the size cap left out.
+// last line reports what the size cap left out. A partial report names its
+// missing line ranges before the events.
 func WriteSessionRead(writer io.Writer, report session.ReadReport) error {
 	if err := writeSessionHeader(writer, report.Session); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(writer, "Showing %d of %d %s.\n\n", len(report.Events), report.TotalEvents, plural(report.TotalEvents, "event", "events")); err != nil {
+	if _, err := fmt.Fprintf(writer, "Showing %d of %d %s.\n", len(report.Events), report.TotalEvents, plural(report.TotalEvents, "event", "events")); err != nil {
+		return err
+	}
+	if report.Partial {
+		if _, err := fmt.Fprintf(writer, "PARTIAL: %d --line %s selected no event:\n", len(report.MissingLines), plural(len(report.MissingLines), "value", "values")); err != nil {
+			return err
+		}
+	}
+	for _, missing := range report.MissingLines {
+		if _, err := fmt.Fprintf(writer, "  --line %s: %s: %s\n", clean(missing.Lines), missing.Reason, clean(missing.Message)); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintln(writer); err != nil {
 		return err
 	}
 
@@ -200,6 +214,9 @@ func writeEventsNotShown(writer io.Writer, count int) error {
 func WriteSessionReadJSON(writer io.Writer, report session.ReadReport) error {
 	if report.Events == nil {
 		report.Events = []session.Event{}
+	}
+	if report.MissingLines == nil {
+		report.MissingLines = []session.MissingLines{}
 	}
 	return writeJSON(writer, report)
 }

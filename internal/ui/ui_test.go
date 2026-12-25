@@ -113,6 +113,41 @@ func TestReadTextKeepsEventLinesAndReportsWhatIsNotShown(t *testing.T) {
 	}
 }
 
+func TestPartialReadNamesMissingLinesBeforeTheEvents(t *testing.T) {
+	t.Parallel()
+	report := session.ReadReport{
+		Complete: true,
+		Events:   []session.Event{{Kind: session.KindMessage, Line: 1, Position: 1, Role: session.RoleUser, Origin: session.EventOrigin{Kind: session.EventOriginUnknown}, Text: "hello"}},
+		MissingLines: []session.MissingLines{
+			{Lines: "9-", Message: "past the end; the transcript ends at line 3", Reason: session.MissingPastEnd},
+			{Lines: "2", Message: "only events of other roles;\x1b add --role tool", Reason: session.MissingNeedsRole},
+		},
+		Partial:     true,
+		Session:     session.Session{Harness: session.HarnessPi, Path: "/pi/a.jsonl"},
+		TotalEvents: 1,
+	}
+	var text, encoded bytes.Buffer
+
+	if err := WriteSessionRead(&text, report); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteSessionReadJSON(&encoded, report); err != nil {
+		t.Fatal(err)
+	}
+
+	const want = "\n/pi/a.jsonl\nShowing 1 of 1 event.\nPARTIAL: 2 --line values selected no event:\n" +
+		"  --line 9-: past-end: past the end; the transcript ends at line 3\n" +
+		"  --line 2: needs-role: only events of other roles; add --role tool\n" +
+		"\n:1  user  -  origin=unknown\n    hello\n"
+	if !strings.HasSuffix(text.String(), want) {
+		t.Errorf("text =\n%s\nwant it to end\n%s", text.String(), want)
+	}
+	const missing = `"missing_lines":[{"lines":"9-","message":"past the end; the transcript ends at line 3","reason":"past-end"},{"lines":"2",`
+	if !strings.Contains(encoded.String(), missing) || !strings.Contains(encoded.String(), `"partial":true`) {
+		t.Errorf("JSON = %s, want partial with %s", encoded.String(), missing)
+	}
+}
+
 func TestSearchTextPrintsAHitsTextUnderItsLine(t *testing.T) {
 	t.Parallel()
 	report := session.SearchReport{Sessions: []session.Match{{
@@ -364,7 +399,7 @@ func TestJSONWritersEmitCompactDocumentsOffTerminal(t *testing.T) {
 		{name: "sessions search", want: `{"complete":false,"has_more":false,"matched_hits":0,"matched_sessions":0,"next_cursor":null,"period":{"since":null,"until":null},"remaining_sessions":0,"requested_ids":[],"searched_sessions":0,"sessions":[],"sources":[]}`, write: func(output *bytes.Buffer) error {
 			return WriteSessionSearchJSON(output, session.SearchReport{Diagnostics: sessionDiagnostics})
 		}},
-		{name: "sessions read", want: `{"complete":false,"events":[],"next_line":null,"omitted_events":0,"session":{"archived":false,"harness":"pi","id":"abc","modified_at":"0001-01-01T00:00:00Z","origin":{"kind":""},"path":"/t.jsonl","projects":null,"subagent":false,"title":"  雪  <x>&\t\"a\"\n "},"total_events":0}`, write: func(output *bytes.Buffer) error {
+		{name: "sessions read", want: `{"complete":false,"events":[],"missing_lines":[],"next_line":null,"omitted_events":0,"partial":false,"session":{"archived":false,"harness":"pi","id":"abc","modified_at":"0001-01-01T00:00:00Z","origin":{"kind":""},"path":"/t.jsonl","projects":null,"subagent":false,"title":"  雪  <x>&\t\"a\"\n "},"total_events":0}`, write: func(output *bytes.Buffer) error {
 			return WriteSessionReadJSON(output, session.ReadReport{Diagnostics: sessionDiagnostics, Session: session.Session{Harness: session.HarnessPi, ID: "abc", Path: "/t.jsonl", Title: "  雪  <x>&\t\"a\"\n "}})
 		}},
 	} {
