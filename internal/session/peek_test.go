@@ -70,6 +70,32 @@ func TestPeekReturnsCompleteTextOfEveryEvent(t *testing.T) {
 	}
 }
 
+func TestPeekKeepsClaudeToolEventsAcrossBufferRefills(t *testing.T) {
+	root := t.TempDir()
+	first := strings.Repeat("a", 80*1024)
+	second := strings.Repeat("b", 80*1024)
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"call","name":"Read","input":{"path":"one"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":[{"type":"image"},{"text":"`+first+`"}]}]}}`,
+		`{"type":"user","message":{"content":"`+second+`"}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"done"}]}}`,
+	)
+
+	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 4}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(eventTexts(report.Events), []string{`{"path":"one"}`, first, second, "done"}) {
+		t.Fatal("decoded tool input or message text changed after reading later lines")
+	}
+	if got := report.Events[1].OmittedContent; !slices.Equal(got, []string{"image"}) {
+		t.Errorf("omitted content = %q, want image", got)
+	}
+	if result := report.Events[3]; result.CallID != "call" || result.Tool != "Read" {
+		t.Errorf("last result = %+v, want the call from the first line", result)
+	}
+}
+
 func TestPeekClaudeMalformedContent(t *testing.T) {
 	root := t.TempDir()
 	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
