@@ -104,6 +104,12 @@ type codexEnvelope struct {
 	Type      string          `json:"type"`
 }
 
+const codexTurnContext = "turn_context"
+
+func mayBeCodexTurnContext(data []byte) bool {
+	return bytes.Contains(data, []byte(codexTurnContext)) || bytes.Contains(data, []byte(`\u`))
+}
+
 func (a codexAdapter) discover(root string, _ bool) ([]transcript, []Diagnostic) {
 	transcripts, diagnostics := walkJSONLTranscripts(root, walkRules{zstd: true})
 	return transcripts, append(diagnostics, a.titles.load()...)
@@ -122,12 +128,15 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	var cwd string
 	decoder := newCodexDecoder(a.scriptCalls)
 	err := forEachLine(t.path, func(line int, data []byte) bool {
+		if line > 1 && eligible && !mayBeCodexTurnContext(data) {
+			return true
+		}
 		var envelope codexEnvelope
 		if json.Unmarshal(data, &envelope) != nil {
 			return line != 1 || ids.matches(entry.ID)
 		}
 		if line > 1 {
-			if envelope.Type == "turn_context" {
+			if envelope.Type == codexTurnContext {
 				var context struct {
 					WorkspaceRoots []string `json:"workspace_roots"`
 				}
@@ -234,7 +243,7 @@ type codexDecoder struct {
 func (d *codexDecoder) decode(envelope codexEnvelope, base event, visit func(event) bool) bool {
 	base.kind, base.origin = KindMessage, EventOrigin{Kind: EventOriginUnknown}
 	switch envelope.Type {
-	case "turn_context":
+	case codexTurnContext:
 		var turn struct {
 			ID     string `json:"turn_id"`
 			Policy struct {
