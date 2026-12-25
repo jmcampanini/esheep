@@ -255,7 +255,7 @@ func TestJSONWritersEmitCompactDocumentsOffTerminal(t *testing.T) {
 		want  string
 		write func(*bytes.Buffer) error
 	}{
-		{name: "sessions list", want: `{"complete":false,"period":{"since":null,"until":null},"sessions":[]}`, write: func(output *bytes.Buffer) error {
+		{name: "sessions list", want: `{"complete":false,"matched_sessions":0,"omitted_sessions":0,"period":{"since":null,"until":null},"sessions":[]}`, write: func(output *bytes.Buffer) error {
 			return WriteSessionListJSON(output, session.ListReport{Diagnostics: sessionDiagnostics})
 		}},
 		{name: "sessions search", want: `{"complete":false,"has_more":false,"matched_hits":0,"matched_sessions":0,"next_cursor":null,"period":{"since":null,"until":null},"remaining_sessions":0,"sessions":[],"sources":[]}`, write: func(output *bytes.Buffer) error {

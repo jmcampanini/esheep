@@ -235,6 +235,8 @@ call:<tool> and results as result:<tool>, using ? for an unknown tool name,
 and shows origin and recorded call IDs.`,
 		Example: `  esheep sessions search timeout --harness codex --since 7d
   esheep sessions search timeout --since 7d --cursor CURSOR
+  esheep sessions search timeout --since 2026-01-02T15:04:05Z
+  esheep sessions search timeout --exclude-id SESSION_ID,OTHER_ID
   esheep sessions search . --id SESSION_ID --hit-limit 50
   esheep sessions search --errors --since 7d --json
   esheep sessions search --sandbox outside --escalation-requested --json

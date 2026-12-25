@@ -159,7 +159,7 @@ func TestSessionsListPassesFilterAndRoots(t *testing.T) {
 
 	code, _, stderr := runCommandWithOperations(t, sessionLoader(t), operations,
 		"sessions", "list", "--harness", "claude,pi", "--project", "esheep", "--since", "7d", "--subagents", "--archive-state", "active",
-		"--id", "first,second", "--id", "third")
+		"--id", "first,second", "--id", "third", "--exclude-id", "fourth", "--exclude-id", `fifth,"a""b,c"`)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
@@ -175,6 +175,9 @@ func TestSessionsListPassesFilterAndRoots(t *testing.T) {
 	}
 	if !slices.Equal(gotFilter.IDs, []string{"first", "second", "third"}) {
 		t.Errorf("IDs = %v, want first, second, third", gotFilter.IDs)
+	}
+	if !slices.Equal(gotFilter.ExcludeIDs, []string{"fourth", "fifth", `a"b,c`}) {
+		t.Errorf("excluded IDs = %q, want fourth, fifth, and a\"b,c", gotFilter.ExcludeIDs)
 	}
 	want := time.Now().Add(-7 * 24 * time.Hour)
 	if gotFilter.Since.IsZero() || gotFilter.Since.Sub(want).Abs() > time.Minute {
@@ -195,7 +198,7 @@ func TestSessionsSearchPassesQuery(t *testing.T) {
 
 	code, _, stderr := runCommandWithOperations(t, sessionLoader(t), operations,
 		"sessions", "search", "GOMODCACHE", "--role", "tool", "--tool", "Bash", "--errors", "--script-calls",
-		"--id", "first", "--id", "second,third")
+		"--id", "first", "--id", "second,third", "--exclude-id", "fourth,fifth")
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
@@ -208,6 +211,85 @@ func TestSessionsSearchPassesQuery(t *testing.T) {
 	}
 	if !slices.Equal(gotFilter.IDs, []string{"first", "second", "third"}) {
 		t.Errorf("IDs = %v, want first, second, third", gotFilter.IDs)
+	}
+	if !slices.Equal(gotFilter.ExcludeIDs, []string{"fourth", "fifth"}) {
+		t.Errorf("excluded IDs = %v, want fourth, fifth", gotFilter.ExcludeIDs)
+	}
+}
+
+func TestSessionsListLimitReportsOmittedSessions(t *testing.T) {
+	report := session.ListReport{Complete: true, MatchedSessions: 3, Sessions: []session.Session{
+		{Harness: session.HarnessClaude, ID: "newest"}, {Harness: session.HarnessClaude, ID: "middle"}, {Harness: session.HarnessClaude, ID: "oldest"},
+	}}
+	operations := commandOperations{
+		sessionList: func(context.Context, session.Roots, session.Filter) session.ListReport { return report },
+	}
+	for _, test := range []struct {
+		flags   []string
+		line    string
+		name    string
+		omitted int
+		want    []string
+	}{
+		{name: "smaller", flags: []string{"--limit", "1"}, want: []string{"newest"}, omitted: 2, line: "Showing 1 of 3 sessions; 2 omitted by --limit.\n"},
+		{name: "equal", flags: []string{"--limit", "3"}, want: []string{"newest", "middle", "oldest"}},
+		{name: "larger", flags: []string{"--limit", "4"}, want: []string{"newest", "middle", "oldest"}},
+		{name: "unlimited", want: []string{"newest", "middle", "oldest"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := append([]string{"sessions", "list"}, test.flags...)
+
+			textCode, text, textErr := runCommandWithOperations(t, sessionLoader(t), operations, args...)
+			jsonCode, document, jsonErr := runCommandWithOperations(t, sessionLoader(t), operations, append(args, "--json")...)
+
+			if textCode != 0 || textErr != "" || jsonCode != 0 || jsonErr != "" {
+				t.Fatalf("exits = %d, %d, stderr = %q, %q", textCode, jsonCode, textErr, jsonErr)
+			}
+			if !strings.HasPrefix(text, test.line+" HARNESS") || strings.Count(text, "claude") != len(test.want) {
+				t.Errorf("text = %q, want %q before a table of %v", text, test.line, test.want)
+			}
+			var listed struct {
+				Matched  *int              `json:"matched_sessions"`
+				Omitted  *int              `json:"omitted_sessions"`
+				Sessions []session.Session `json:"sessions"`
+			}
+			if err := json.Unmarshal([]byte(document), &listed); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, entry := range listed.Sessions {
+				ids = append(ids, entry.ID)
+			}
+			if !slices.Equal(ids, test.want) || listed.Matched == nil || *listed.Matched != 3 || listed.Omitted == nil || *listed.Omitted != test.omitted {
+				t.Errorf("JSON = %s, want %v of 3 sessions with %d omitted", document, test.want, test.omitted)
+			}
+		})
+	}
+}
+
+func TestSessionsFilterFailuresNameTheFlag(t *testing.T) {
+	const timeForms = "is not a day count (7d), duration (36h), local date (2026-01-02), local date-time (2026-01-02T15:04:05), or RFC 3339 instant (2026-01-02T15:04:05Z)"
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"list", "--limit", "0"}, want: "--limit must be at least 1"},
+		{args: []string{"list", "--limit", "-1"}, want: "--limit must be at least 1"},
+		{args: []string{"list", "--exclude-id", ""}, want: "--exclude-id must not be empty"},
+		{args: []string{"search", "x", "--exclude-id", "first\nsecond"}, want: "--exclude-id must not contain line breaks"},
+		{args: []string{"search", "x", "--exclude-id", "first,,second"}, want: "--exclude-id must not contain empty IDs"},
+		{args: []string{"list", "--exclude-id", `a"b`}, want: "--exclude-id: parse comma-separated IDs: "},
+		{args: []string{"list", "--since", "2026-01-02T15:04Z"}, want: `--since: session: time "2026-01-02T15:04Z" ` + timeForms},
+		{args: []string{"search", "x", "--until", "noon"}, want: `--until: session: time "noon" ` + timeForms},
+		{args: []string{"list", "--since", "2026-01-02T15:04:05Z", "--until", "2026-01-02T16:04:05+01:00"}, want: "--since 2026-01-02T15:04:05Z must be before --until 2026-01-02T16:04:05+01:00"},
+	} {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			code, stdout, stderr := runCommandWithOperations(t, loadNeverCalled(t), commandOperations{}, append([]string{"sessions"}, test.args...)...)
+
+			if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "esheep: "+test.want) {
+				t.Errorf("exit = %d, stdout = %q, stderr = %q; want exit 1 and %q", code, stdout, stderr, test.want)
+			}
+		})
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 // Until leaves that bound open.
 type RequestFilter struct {
 	ArchiveState string
+	ExcludeIDs   []string
 	Harnesses    []string
 	IDs          []string
 	Project      string
@@ -107,7 +108,7 @@ func (p RequestPage) Resolve() (Page, error) {
 		return Page{}, errors.New("--max-bytes caps the text --full-text returns, so it requires --full-text")
 	}
 	if p.Limit != nil && *p.Limit < 1 {
-		return Page{}, errors.New("--limit must be at least 1")
+		return Page{}, errLimitTooLow
 	}
 	if p.HitLimit != nil && *p.HitLimit < 1 {
 		return Page{}, errors.New("--hit-limit must be at least 1")
@@ -141,6 +142,20 @@ func (p RequestPage) Resolve() (Page, error) {
 	return page, nil
 }
 
+// ResolveListLimit validates a list's limit and converts it into the limit
+// ListReport.Limit accepts. A nil limit was not given and keeps every session.
+func ResolveListLimit(limit *int) (int, error) {
+	if limit == nil {
+		return 0, nil
+	}
+	if *limit < 1 {
+		return 0, errLimitTooLow
+	}
+	return *limit, nil
+}
+
+var errLimitTooLow = errors.New("--limit must be at least 1")
+
 // ResolveSearch validates a search's filter and query and converts them into
 // the filter and query Search accepts. The filter is checked first. Every
 // rule the command flags enforce applies here with the flag's own message.
@@ -170,8 +185,11 @@ func (f RequestFilter) Resolve() (Filter, error) {
 	if slices.Contains(f.IDs, "") {
 		return Filter{}, errors.New("--id must not contain empty IDs")
 	}
+	if slices.Contains(f.ExcludeIDs, "") {
+		return Filter{}, errors.New("--exclude-id must not contain empty IDs")
+	}
 
-	filter := Filter{ArchiveState: archiveState, IDs: slices.Clone(f.IDs), IncludeSubagents: f.Subagents, Project: f.Project}
+	filter := Filter{ArchiveState: archiveState, ExcludeIDs: slices.Clone(f.ExcludeIDs), IDs: slices.Clone(f.IDs), IncludeSubagents: f.Subagents, Project: f.Project}
 	for _, name := range f.Harnesses {
 		harness, err := ParseHarness(name)
 		if err != nil {

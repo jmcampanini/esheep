@@ -72,3 +72,46 @@ func TestSessionPeriodWorkflow(t *testing.T) {
 		t.Fatal("period commands modified the session store")
 	}
 }
+
+func TestSessionPeriodInstantBounds(t *testing.T) {
+	home := filepath.Join(workDir, "instants", "home")
+	project := filepath.Join(home, ".claude", "projects", "project")
+	for id, stamp := range map[string]string{
+		"midnight": "2026-01-02T05:00:00Z",
+		"before":   "2026-01-02T15:04:04.999Z",
+		"exact":    "2026-01-02T15:04:05Z",
+		"after":    "2026-01-02T15:04:05.001Z",
+		"last":     "2026-01-03T04:59:59.999Z",
+		"next":     "2026-01-03T05:00:00Z",
+	} {
+		writeSessionTranscript(t, filepath.Join(project, id+".jsonl"), `{"type":"user","timestamp":"`+stamp+`","message":{"content":"needle"}}`)
+	}
+	environment := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"), "TZ": "America/New_York"}
+	for _, test := range []struct {
+		flags []string
+		name  string
+		want  string
+	}{
+		{name: "since includes its instant", flags: []string{"--since", "2026-01-02T15:04:05Z"}, want: "next last after exact"},
+		{name: "since in another offset", flags: []string{"--since", "2026-01-02T17:04:05+02:00"}, want: "next last after exact"},
+		{name: "since in local time", flags: []string{"--since", "2026-01-02T10:04:05"}, want: "next last after exact"},
+		{name: "until excludes its instant", flags: []string{"--until", "2026-01-02T15:04:05Z"}, want: "before midnight"},
+		{name: "until in another offset", flags: []string{"--until", "2026-01-02T17:04:05+02:00"}, want: "before midnight"},
+		{name: "until in local time", flags: []string{"--until", "2026-01-02T10:04:05"}, want: "before midnight"},
+		{name: "one-millisecond period", flags: []string{"--since", "2026-01-02T15:04:05Z", "--until", "2026-01-02T15:04:05.001Z"}, want: "exact"},
+		{name: "minute form", flags: []string{"--since", "2026-01-02T10:04", "--until", "2026-01-02T10:05"}, want: "after exact before"},
+		{name: "whole local day", flags: []string{"--since", "2026-01-02", "--until", "2026-01-02"}, want: "last after exact before midnight"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, command := range [][]string{{"list"}, {"search", "needle"}} {
+				args := append(append([]string{"sessions"}, command...), "--harness", "claude", "--json")
+
+				got := decodeSelection(t, runEsheep(t, environment, append(args, test.flags...)...))
+
+				if got.ids() != test.want {
+					t.Errorf("%s sessions = %q, want %q", command[0], got.ids(), test.want)
+				}
+			}
+		})
+	}
+}

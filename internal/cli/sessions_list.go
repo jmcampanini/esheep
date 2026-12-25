@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jmcampanini/esheep/internal/session"
 	"github.com/jmcampanini/esheep/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -11,6 +12,7 @@ import (
 func newSessionsListCommand(load configLoader, operations commandOperations) *cobra.Command {
 	var filterFlags sessionFilterFlags
 	var jsonOutput bool
+	var limit int
 	command := &cobra.Command{
 		Use:   "list",
 		Short: "List historical sessions, most recent first",
@@ -32,6 +34,11 @@ transcripts a harness marks as subagents and the sessions a convention
 recognizes as delegated. --since and --until keep sessions with at least
 one recorded event in the period. Best-effort fields a grammar does not
 record appear as -.
+
+--limit N keeps the N most recent sessions that pass every filter, and N must
+be at least 1. Without it list returns all of them. When it leaves sessions
+out, text output begins with a line counting them. The scan and its
+diagnostics cover every session either way. Reaching the limit exits 0.
 
 The command exits nonzero when filesystem failures prevent a complete
 inventory; a missing session root merely skips that location with a
@@ -55,7 +62,14 @@ portion scanned.
 
 ` + ui.JSONContractHelp + `
 
-` + sessionJSONHelp,
+` + sessionJSONHelp + `
+
+List JSON also contains "matched_sessions", counting every session that
+passes the filters before --limit, and "omitted_sessions", the ones --limit
+left out, 0 without it.`,
+		Example: `  esheep sessions list --since 7d --limit 20
+  esheep sessions list --since 2026-01-02T09:00:00Z --until 2026-01-02T17:30:00Z
+  esheep sessions list --exclude-id SESSION_ID,OTHER_ID --limit 5 --json`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			requestFilter, err := filterFlags.requestFilter(time.Now())
@@ -67,11 +81,20 @@ portion scanned.
 				return err
 			}
 
+			var requestLimit *int
+			if command.Flags().Changed("limit") {
+				requestLimit = &limit
+			}
+			sessionLimit, err := session.ResolveListLimit(requestLimit)
+			if err != nil {
+				return err
+			}
+
 			loaded, err := loadConfiguration(command, load)
 			if err != nil {
 				return err
 			}
-			report := operations.sessionList(command.Context(), sessionRoots(loaded), filter)
+			report := operations.sessionList(command.Context(), sessionRoots(loaded), filter).Limit(sessionLimit)
 
 			if jsonOutput {
 				if err := ui.WriteSessionListJSON(command.OutOrStdout(), report); err != nil {
@@ -91,5 +114,6 @@ portion scanned.
 	}
 	registerSessionFilterFlags(command, &filterFlags)
 	command.Flags().BoolVar(&jsonOutput, "json", false, "emit one JSON document")
+	command.Flags().IntVar(&limit, "limit", 0, "return at most this many sessions, most recent first (default all)")
 	return command
 }

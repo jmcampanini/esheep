@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/csv"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -21,16 +20,22 @@ remain separate results; no matches is a successful empty result when the scan
 completes. When a scan finds a matching ID but excludes the session as a
 subagent, it reports subagent-excluded without changing complete.
 
+--exclude-id leaves out the sessions that --id with the same value would
+select, by the same exact matching and with the same repeated or
+comma-separated values. A session named by both flags is left out. Exclusion
+comes before --limit, cursors, and every count, so no count includes an
+excluded session, and leaving one out is not reported.
+
 ID values cannot contain line breaks. Values use CSV quoting: to select the
 ID a"b,c, pass --id '"a""b,c"'.
 
-ID filtering rejects nonmatches before further metadata reads where possible.
-Claude and Cowork use path-derived IDs. Codex and Work read the first-line
-header, whose ID takes precedence over the filename fallback. Pi retains its
-bounded metadata read. Matching sessions keep the same metadata and eligibility
-rules as an unfiltered scan. Errors in skipped content or companion metadata
-are not reported; discovery failures and failures reading required IDs or
-matching transcripts still affect completeness.`
+ID filtering rejects nonmatches and excluded IDs before further metadata reads
+where possible. Claude and Cowork use path-derived IDs. Codex and Work read
+the first-line header, whose ID takes precedence over the filename fallback.
+Pi retains its bounded metadata read. Matching sessions keep the same metadata
+and eligibility rules as an unfiltered scan. Errors in skipped content or
+companion metadata are not reported; discovery failures and failures reading
+required IDs or matching transcripts still affect completeness.`
 
 const sessionJSONHelp = `The JSON object contains "complete", "period", and "sessions". "period"
 always holds the resolved since and until instants, each null when open. An
@@ -60,11 +65,22 @@ In the remaining transcripts, an event qualifies when its recorded timestamp
 satisfies since <= timestamp < until. Omitted bounds are unrestricted.
 The session's start time does not affect which events qualify.
 
-Dates are inclusive local calendar days. --since starts at local midnight on
-that date; --until ends at local midnight on the next date. Day counts (7d)
-and durations (36h) subtract elapsed time from one clock reading and resolve
-to exact instants at either bound. A since at or after until is a failure with
-exit 1 naming both resolved instants.`
+Dates (2026-01-02) are inclusive local calendar days. --since starts at local
+midnight on that date; --until ends at local midnight on the next date. Day
+counts (7d) and durations (36h) subtract elapsed time from one clock reading
+and resolve to exact instants at either bound.
+
+Date-times are exact instants at either bound: an event recorded at that
+instant is kept by --since and left out by --until, which does not extend to
+the end of the day. With Z or a numeric offset they are RFC 3339 instants
+(2026-01-02T15:04:05Z, 2026-01-02T15:04:05.123+02:00) and need seconds.
+Without one they are read in the local time zone (2026-01-02T15:04:05,
+2026-01-02T15:04). Fractional seconds take up to nine digits. A local
+date-time that a clock change skips or repeats is read with one of the two
+offsets around that change; pass an offset to choose.
+
+Any other form is a failure with exit 1, as is a since at or after until,
+which names both resolved instants.`
 
 func newSessionsCommand(load configLoader, operations commandOperations) *cobra.Command {
 	command := &cobra.Command{
@@ -100,6 +116,7 @@ the report as one JSON document, and never prompts.
 // sessionFilterFlags carries the raw flag values shared by list and search.
 type sessionFilterFlags struct {
 	archiveState string
+	excludeIDs   []string
 	harnesses    []string
 	ids          []string
 	project      string
@@ -110,30 +127,25 @@ type sessionFilterFlags struct {
 
 func registerSessionFilterFlags(command *cobra.Command, flags *sessionFilterFlags) {
 	command.Flags().StringVar(&flags.archiveState, "archive-state", config.DefaultArchiveState, "limit to archive state (all, active, archived)")
+	command.Flags().StringArrayVar(&flags.excludeIDs, "exclude-id", nil, "leave out exact session IDs, even those --id selects; repeatable or comma-separated")
 	command.Flags().StringSliceVar(&flags.harnesses, "harness", nil, "limit to harnesses (chatgpt-work, claude, claude-cowork, codex, pi); repeatable or comma-separated")
 	command.Flags().StringArrayVar(&flags.ids, "id", nil, "limit to exact session IDs; repeatable or comma-separated")
 	command.Flags().StringVar(&flags.project, "project", "", "limit to sessions with any project path containing this text")
-	command.Flags().StringVar(&flags.since, "since", "", "keep activity recorded at or after a day count (7d), duration (36h), or local date (2026-01-02)")
+	command.Flags().StringVar(&flags.since, "since", "", "keep activity recorded at or after a day count (7d), duration (36h), local date (2026-01-02), or date-time (2026-01-02T15:04:05Z; local without an offset)")
 	command.Flags().BoolVar(&flags.subagents, "subagents", false, "include subagent transcripts and embedded child activity")
-	command.Flags().StringVar(&flags.until, "until", "", "keep activity recorded before a day count, duration, or the end of a local date")
+	command.Flags().StringVar(&flags.until, "until", "", "keep activity recorded before a day count, duration, date-time, or the end of a local date")
 }
 
 // requestFilter converts the flag values into the request form, resolving
 // relative times against now.
 func (f sessionFilterFlags) requestFilter(now time.Time) (session.RequestFilter, error) {
 	filter := session.RequestFilter{ArchiveState: f.archiveState, Harnesses: f.harnesses, Project: f.project, Subagents: f.subagents}
-	for _, value := range f.ids {
-		if value == "" {
-			return session.RequestFilter{}, errors.New("--id must not be empty")
-		}
-		if strings.ContainsAny(value, "\r\n") {
-			return session.RequestFilter{}, errors.New("--id must not contain line breaks")
-		}
-		ids, err := csv.NewReader(strings.NewReader(value)).Read()
-		if err != nil {
-			return session.RequestFilter{}, fmt.Errorf("--id: parse comma-separated IDs: %w", err)
-		}
-		filter.IDs = append(filter.IDs, ids...)
+	var err error
+	if filter.IDs, err = parseIDs("--id", f.ids); err != nil {
+		return session.RequestFilter{}, err
+	}
+	if filter.ExcludeIDs, err = parseIDs("--exclude-id", f.excludeIDs); err != nil {
+		return session.RequestFilter{}, err
 	}
 	if f.since != "" {
 		since, err := session.ParseSince(f.since, now)
@@ -150,6 +162,25 @@ func (f sessionFilterFlags) requestFilter(now time.Time) (session.RequestFilter,
 		filter.Until = &until
 	}
 	return filter, nil
+}
+
+// parseIDs splits each value of the named flag as one CSV record of IDs.
+func parseIDs(flag string, values []string) ([]string, error) {
+	var ids []string
+	for _, value := range values {
+		if value == "" {
+			return nil, fmt.Errorf("%s must not be empty", flag)
+		}
+		if strings.ContainsAny(value, "\r\n") {
+			return nil, fmt.Errorf("%s must not contain line breaks", flag)
+		}
+		record, err := csv.NewReader(strings.NewReader(value)).Read()
+		if err != nil {
+			return nil, fmt.Errorf("%s: parse comma-separated IDs: %w", flag, err)
+		}
+		ids = append(ids, record...)
+	}
+	return ids, nil
 }
 
 func sessionRoots(loaded config.LoadResult) session.Roots {

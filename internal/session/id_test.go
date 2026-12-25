@@ -92,6 +92,13 @@ func TestIDFilterPreservesMatchingSessions(t *testing.T) {
 		{name: "just past the clock skew margin", filter: Filter{IDs: []string{"Shared"}, Since: modified.Add(24*time.Hour + time.Nanosecond)}},
 		{name: "until intersection", filter: Filter{IDs: []string{"Shared"}, Until: started.Add(-time.Second)}, subagents: 1, undated: 3},
 		{name: "subagents on request", filter: Filter{IDs: []string{"Shared"}, IncludeSubagents: true}, want: []string{"claude", "child", "codex", "work", "pi"}},
+		{name: "exclusion", filter: Filter{ExcludeIDs: []string{"Shared", "fallback"}}, want: []string{"cowork-a", "cowork-b", "pi-fallback"}},
+		{name: "exclusion covers subagents", filter: Filter{ExcludeIDs: []string{"Shared"}, IncludeSubagents: true}, want: []string{"cowork-a", "cowork-b", "fallback", "pi-fallback"}},
+		{name: "exclusion is exact", filter: Filter{ExcludeIDs: []string{"Shar", "hared", "shared", "filename-id"}}, want: []string{"claude", "codex", "work", "pi", "cowork-a", "cowork-b", "fallback", "pi-fallback"}},
+		{name: "exclusion by Cowork short ID", filter: Filter{ExcludeIDs: []string{"local_Shared"}, Harnesses: []Harness{HarnessClaudeCowork}}},
+		{name: "exclusion by Cowork scoped ID", filter: Filter{ExcludeIDs: []string{"scope-a/group/local_Shared"}, IDs: []string{"local_Shared"}}, want: []string{"cowork-b"}},
+		{name: "exclusion by Cowork short ID wins over scoped ID", filter: Filter{ExcludeIDs: []string{"local_Shared"}, IDs: []string{"scope-a/group/local_Shared"}}},
+		{name: "exclusion wins over selection", filter: Filter{ExcludeIDs: []string{"Shared"}, IDs: []string{"Shared", "fallback"}}, want: []string{"fallback"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var wantedPaths []string
@@ -145,8 +152,12 @@ func TestIDFilterSkipsUnrelatedCoworkCompanions(t *testing.T) {
 	}
 
 	unrelated := List(context.Background(), Roots{ClaudeCowork: root}, Filter{IDs: []string{"local_other"}})
+	excluded := List(context.Background(), Roots{ClaudeCowork: root}, Filter{ExcludeIDs: []string{"local_broken"}})
 	matching := List(context.Background(), Roots{ClaudeCowork: root}, Filter{IDs: []string{"local_broken"}})
 
+	if !excluded.Complete || len(excluded.Diagnostics) != 0 || len(excluded.Sessions) != 0 {
+		t.Errorf("excluding lookup = %+v, want complete empty result without companion diagnostics", excluded)
+	}
 	if !unrelated.Complete || len(unrelated.Diagnostics) != 0 || len(unrelated.Sessions) != 0 {
 		t.Errorf("unrelated lookup = %+v, want complete empty result without companion diagnostics", unrelated)
 	}

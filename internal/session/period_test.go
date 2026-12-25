@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func TestPeriodDatesAndElapsedBounds(t *testing.T) {
+func TestPeriodBoundForms(t *testing.T) {
 	zone, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +27,13 @@ func TestPeriodDatesAndElapsedBounds(t *testing.T) {
 		{value: "2026-03-08", since: time.Date(2026, 3, 8, 0, 0, 0, 0, zone), until: time.Date(2026, 3, 9, 0, 0, 0, 0, zone)},
 		{value: "7d", since: now.Add(-168 * time.Hour), until: now.Add(-168 * time.Hour)},
 		{value: "36h", since: now.Add(-36 * time.Hour), until: now.Add(-36 * time.Hour)},
+		{value: "2026-01-02T15:04:05Z", since: time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC), until: time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)},
+		{value: "2026-01-02T17:04:05.123+02:00", since: time.Date(2026, 1, 2, 15, 4, 5, 123_000_000, time.UTC), until: time.Date(2026, 1, 2, 15, 4, 5, 123_000_000, time.UTC)},
+		{value: "2026-01-02T10:04:05-05:00", since: time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC), until: time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)},
+		{value: "2026-01-02T10:04:05", since: time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC), until: time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)},
+		{value: "2026-01-02T10:04:05.5", since: time.Date(2026, 1, 2, 15, 4, 5, 500_000_000, time.UTC), until: time.Date(2026, 1, 2, 15, 4, 5, 500_000_000, time.UTC)},
+		{value: "2026-01-02T10:04", since: time.Date(2026, 1, 2, 15, 4, 0, 0, time.UTC), until: time.Date(2026, 1, 2, 15, 4, 0, 0, time.UTC)},
+		{value: "2026-07-02T10:04", since: time.Date(2026, 7, 2, 14, 4, 0, 0, time.UTC), until: time.Date(2026, 7, 2, 14, 4, 0, 0, time.UTC)},
 	} {
 		t.Run(test.value, func(t *testing.T) {
 			since, sinceErr := ParseSince(test.value, now)
@@ -37,8 +44,18 @@ func TestPeriodDatesAndElapsedBounds(t *testing.T) {
 			}
 		})
 	}
-	if _, err := ParseUntil("yesterday", now); err == nil {
-		t.Fatal("ParseUntil accepted an invalid value")
+	for _, value := range []string{
+		"yesterday", "2026-01-02T", "2026-01-02 15:04:05", "2026-01-02T15", "2026-01-02T15:04Z", "2026-01-02T15:04:05+0200",
+		"2026-01-02T15:04:05+24:00", "2026-01-02T16:04:05+00:60", "2026-01-02T15:04:05+2:00", "2026-01-02T15:04:05,5Z",
+		"2026-01-02T15:04:05.0000000001Z", "2026-01-02T5:04", "2026-01-02T15:04:05,5", "2026-01-02T15:04:05.0000000001",
+		"2026-02-30T15:04:05Z", "2026-01-02T25:04", "15:04:05",
+	} {
+		if since, err := ParseSince(value, now); err == nil {
+			t.Errorf("ParseSince(%q) = %v, want an error", value, since)
+		}
+		if until, err := ParseUntil(value, now); err == nil {
+			t.Errorf("ParseUntil(%q) = %v, want an error", value, until)
+		}
 	}
 }
 

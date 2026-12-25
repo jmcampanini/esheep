@@ -119,7 +119,7 @@ func TestTranscriptMovedBetweenDiscoveryAndMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	meta := reader.meta(transcripts[0], nil)
+	meta := reader.meta(transcripts[0], idFilter{})
 
 	if !errors.Is(meta.err, os.ErrNotExist) {
 		t.Errorf("meta after move = %v, want not-exist", meta.err)
