@@ -307,7 +307,10 @@ type idFilter struct {
 // matches takes every ID that names one session.
 func (ids idFilter) matches(names ...string) bool {
 	named := func(id string) bool { return slices.Contains(names, id) }
-	return !slices.ContainsFunc(ids.exclude, named) && (len(ids.include) == 0 || slices.ContainsFunc(ids.include, named))
+	if slices.ContainsFunc(ids.exclude, named) {
+		return false
+	}
+	return len(ids.include) == 0 || slices.ContainsFunc(ids.include, named)
 }
 
 // SearchQuery selects events within a session transcript. A nil Pattern
