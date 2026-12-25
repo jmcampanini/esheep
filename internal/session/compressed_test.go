@@ -73,8 +73,8 @@ func TestCompressedCodexRolloutsAreListedAndSearched(t *testing.T) {
 			before := sessionTreeSnapshot(t, base)
 
 			list := List(context.Background(), roots, Filter{})
-			search := Search(context.Background(), roots, Filter{}, SearchQuery{Pattern: regexp.MustCompile("compressed")})
-			raw := Search(context.Background(), roots, Filter{}, SearchQuery{Pattern: regexp.MustCompile(`"call_id":"call1","output"`), Raw: true})
+			search := Search(context.Background(), roots, Filter{}, SearchQuery{Pattern: regexp.MustCompile("compressed"), CaptureText: &TextCapture{}})
+			raw := Search(context.Background(), roots, Filter{}, SearchQuery{Pattern: regexp.MustCompile(`"call_id":"call1","output"`), Raw: true, CaptureText: &TextCapture{}})
 
 			if !list.Complete || len(list.Sessions) != 1 {
 				t.Fatalf("List = %+v", list)
@@ -107,7 +107,7 @@ func TestCompressedCodexRolloutsAreListedAndSearched(t *testing.T) {
 			if hit := search.Sessions[0].Hits[0]; hit.Role != RoleUser || hit.Excerpt != "compressed-session-probe" || !hit.Timestamp.Equal(time.Date(2026, 10, 3, 12, 0, 2, 0, time.UTC)) {
 				t.Errorf("user hit = %+v", hit)
 			}
-			if hit := search.Sessions[0].Hits[1]; hit.Kind != KindToolResult || hit.Tool != "shell" || hit.CallID != "call1" {
+			if hit := search.Sessions[0].Hits[1]; hit.Kind != KindToolResult || hit.Tool != "shell" || hit.CallID != "call1" || hit.Text != "compressed tool output" {
 				t.Errorf("tool hit = %+v", hit)
 			}
 			if len(search.Diagnostics) != 1 || search.Diagnostics[0].Code != codeMalformedLines || search.Diagnostics[0].Path != path {
@@ -115,6 +115,8 @@ func TestCompressedCodexRolloutsAreListedAndSearched(t *testing.T) {
 			}
 			if len(raw.Sessions) != 1 || len(raw.Sessions[0].Hits) != 1 || raw.Sessions[0].Hits[0].Line != 6 || raw.Sessions[0].Hits[0].Role != RoleRaw {
 				t.Errorf("raw search = %+v, want one raw hit on decompressed line 6", raw.Sessions)
+			} else if got := raw.Sessions[0].Hits[0].Text; got != compressedRollout[5] {
+				t.Errorf("raw hit = %q, want the undecoded sixth line", got)
 			}
 			if after := sessionTreeSnapshot(t, base); !reflect.DeepEqual(before, after) {
 				t.Errorf("session inputs changed: before %+v, after %+v", before, after)
@@ -256,7 +258,7 @@ func TestUndecodableCompressedRolloutsAreDiagnosed(t *testing.T) {
 			filter := Filter{Harnesses: []Harness{HarnessCodex}}
 
 			list := List(context.Background(), roots, filter)
-			search := Search(context.Background(), roots, filter, SearchQuery{Pattern: regexp.MustCompile("compressed-session-probe")})
+			search := Search(context.Background(), roots, filter, SearchQuery{Pattern: regexp.MustCompile("compressed-session-probe"), CaptureText: &TextCapture{}})
 
 			for name, report := range map[string]struct {
 				complete    bool

@@ -20,8 +20,8 @@ const (
 // returns every remaining session and a zero HitLimit every hit in each; a
 // zero After starts at the first session. FromEnd keeps each session's last
 // HitLimit hits instead of its first. FullText asks for each returned hit's
-// recorded text, which SearchReport.ReadText supplies, cut at MaxTextBytes
-// bytes unless that is zero. MaxTextBytes is zero without FullText.
+// recorded text, cut at MaxTextBytes bytes unless that is zero.
+// MaxTextBytes is zero without FullText.
 type Page struct {
 	After        Cursor
 	FromEnd      bool
@@ -62,8 +62,12 @@ func (c Cursor) String() string {
 	return base64.RawURLEncoding.EncodeToString([]byte(c.SortTime.Format(time.RFC3339Nano) + "\n" + c.Path))
 }
 
-// reached reports whether s sorts at or before the cursor position.
+// reached reports whether s sorts at or before the cursor position. A zero
+// cursor precedes every session.
 func (c Cursor) reached(s Session) bool {
+	if c == (Cursor{}) {
+		return false
+	}
 	sortTime := s.SortTime()
 	return sortTime.After(c.SortTime) || (sortTime.Equal(c.SortTime) && s.Path <= c.Path)
 }
@@ -73,12 +77,9 @@ func (c Cursor) reached(s Session) bool {
 // its last under p.FromEnd.
 // MatchedSessions, MatchedHits, and Sources keep describing the whole search.
 func (r SearchReport) Paginate(p Page) SearchReport {
-	start := 0
-	if p.After != (Cursor{}) {
-		start = slices.IndexFunc(r.Sessions, func(m Match) bool { return !p.After.reached(m.Session) })
-		if start < 0 {
-			start = len(r.Sessions)
-		}
+	start := slices.IndexFunc(r.Sessions, func(m Match) bool { return !p.After.reached(m.Session) })
+	if start < 0 {
+		start = len(r.Sessions)
 	}
 	end := len(r.Sessions)
 	if p.Limit > 0 {

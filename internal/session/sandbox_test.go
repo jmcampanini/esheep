@@ -151,4 +151,48 @@ func TestClaudeSandboxConflictingResults(t *testing.T) {
 	if report.Events[4].Sandbox != nil {
 		t.Errorf("ambiguous flag leaked to unrelated result")
 	}
+
+	for _, execution := range []SandboxExecution{SandboxUnknown, SandboxInside, SandboxOutside} {
+		search := Search(t.Context(), Roots{Claude: root}, Filter{}, SearchQuery{Sandbox: execution, CaptureText: &TextCapture{}})
+		if execution == SandboxUnknown {
+			if len(search.Sessions) != 1 || search.MatchedHits != 1 || search.Sessions[0].Hits[0].Text != `{"command":"write"}` {
+				t.Errorf("want the call text after conflicting results, got %+v", search)
+			}
+		} else if search.MatchedHits != 0 {
+			t.Errorf("conflicting results matched %s: %+v", execution, search)
+		}
+	}
+}
+
+func TestCaptureTextUsesLateEvidenceWithinEachCoworkScope(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "s", "g", "local_test", "audit.jsonl")
+	writeTranscript(t, path, time.Now(),
+		`{"type":"assistant","timestamp":"2026-08-20T12:00:00Z","message":{"content":[{"type":"tool_use","name":"Bash","id":"a","input":{"command":"main"}}]}}`,
+		`{"type":"assistant","timestamp":"2026-08-20T12:00:00Z","parent_tool_use_id":"child","message":{"content":[{"type":"tool_use","name":"Bash","id":"a","input":{"command":"child"}}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","id":"undated","input":{"command":"undated"}}]}}`,
+		`{"type":"user","sandboxed":true,"message":{"content":[{"type":"tool_result","tool_use_id":"a"}]}}`,
+		`{"type":"user","sandboxed":false,"message":{"content":[{"type":"tool_result","tool_use_id":"undated"}]}}`,
+		`{"type":"user","sandboxed":false,"parent_tool_use_id":"child","message":{"content":[{"type":"tool_result","tool_use_id":"a"}]}}`)
+	query := SearchQuery{Sandbox: SandboxOutside, CaptureText: &TextCapture{}}
+	for _, children := range []bool{false, true} {
+		filter := Filter{IncludeSubagents: children, Since: time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)}
+		report := Search(t.Context(), Roots{ClaudeCowork: root}, filter, query)
+		if !report.Complete || len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != codeUndatedEvents {
+			t.Errorf("want an undated event diagnostic, got %+v", report)
+		}
+		if !children {
+			if report.MatchedHits != 0 {
+				t.Errorf("unexpected matches without children: %+v", report)
+			}
+			continue
+		}
+		if len(report.Sessions) != 1 || report.MatchedHits != 1 {
+			t.Fatalf("want just the child call, got %+v", report)
+		}
+		h := report.Sessions[0].Hits[0]
+		if h.ParentCallID != "child" || h.CallID != "a" || h.Line != 2 || h.Text != `{"command":"child"}` || h.Sandbox == nil || h.Sandbox.Execution != SandboxOutside {
+			t.Errorf("wrong child call: %+v", h)
+		}
+	}
 }

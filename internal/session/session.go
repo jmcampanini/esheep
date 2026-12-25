@@ -103,9 +103,8 @@ type Session struct {
 // CallID joins calls and results within a Path and ParentCallID.
 // ParentCallID names the spawning call in the enclosing Cowork scope.
 // An empty CallID means the relationship is unknown. Text is the event's
-// recorded text, present only once SearchReport.ReadText read it;
-// TextCut marks text shortened to a cap, and TextBytes is then the size of
-// the whole recorded text.
+// recorded text when requested. TextCut marks text shortened to a cap, and
+// TextBytes is then the size of the whole recorded text.
 type Hit struct {
 	CallID       string      `json:"call_id,omitempty"`
 	Error        bool        `json:"error,omitempty"`
@@ -303,6 +302,7 @@ func (ids idFilter) matches(id string) bool {
 // criteria. ScriptCalls also considers the commands and MCP calls a Codex
 // script ran without failing.
 type SearchQuery struct {
+	CaptureText         *TextCapture
 	ErrorsOnly          bool
 	EscalationRequested bool
 	Sandbox             SandboxExecution
@@ -463,7 +463,11 @@ func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) 
 	}
 
 	results := parallelMap(ctx, sessions, func(entry located) scanResult {
-		return scanSession(entry, filter, query)
+		result := scanSession(entry, filter, query)
+		if result.err != nil {
+			result.hits = nil
+		}
+		return result
 	})
 	for index, result := range results {
 		entry := sessions[index].session
@@ -513,24 +517,36 @@ type scanResult struct {
 
 func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 	var result scanResult
+	capture := query.CaptureText
+	if capture != nil && capture.After.reached(entry.session) {
+		capture = nil
+	}
 	if query.Raw {
-		result.hits, result.err = scanRaw(entry.session.Path, query.Pattern)
+		result.hits, result.err = scanRaw(entry.session.Path, query.Pattern, capture)
 		return result
 	}
+	pending := make(pendingText)
 	position := 0
 	result.malformed, result.err = entry.adapter.scan(entry.session.Path, func(e event) bool {
 		position++
 		if e.subagent && !filter.IncludeSubagents {
 			return true
 		}
+		if len(pending) > 0 {
+			pending.observe(e, result.hits, query.Sandbox)
+		}
 		hit, ok := matchEvent(e, query)
 		if !ok {
 			return true
 		}
-		if filter.hasPeriod() && !e.timestamp.IsZero() && !filter.contains(e.timestamp) {
+		undated := filter.hasPeriod() && e.timestamp.IsZero()
+		if filter.hasPeriod() && !undated && !filter.contains(e.timestamp) {
 			return true
 		}
 		hit.position = position
+		if capture != nil && !undated && pending.mayMatch(&hit, query, entry.session.Harness, len(result.hits)) {
+			hit.setText(e.text, capture.MaxBytes)
+		}
 		result.hits = append(result.hits, hit)
 		return true
 	})
@@ -548,10 +564,13 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 	return result
 }
 
-func scanRaw(path string, pattern *regexp.Regexp) ([]Hit, error) {
+func scanRaw(path string, pattern *regexp.Regexp, capture *TextCapture) ([]Hit, error) {
 	var hits []Hit
 	err := forEachLine(path, func(line int, data []byte) bool {
-		if hit, ok := matchRawLine(line, data, pattern); ok {
+		if hit, text, ok := matchRawLine(line, data, pattern); ok {
+			if capture != nil {
+				hit.setText(text, capture.MaxBytes)
+			}
 			hits = append(hits, hit)
 		}
 		return true
@@ -559,18 +578,23 @@ func scanRaw(path string, pattern *regexp.Regexp) ([]Hit, error) {
 	return hits, err
 }
 
-func matchRawLine(line int, data []byte, pattern *regexp.Regexp) (Hit, bool) {
+func matchRawLine(line int, data []byte, pattern *regexp.Regexp) (Hit, string, bool) {
 	loc := pattern.FindIndex(data)
 	if loc == nil {
-		return Hit{}, false
+		return Hit{}, "", false
 	}
-	return Hit{Excerpt: excerpt(string(data), loc), Kind: KindRaw, Line: line, Origin: EventOrigin{Kind: EventOriginUnknown}, Role: RoleRaw, position: line}, true
+	text := string(data)
+	return Hit{Excerpt: excerpt(text, loc), Kind: KindRaw, Line: line, Origin: EventOrigin{Kind: EventOriginUnknown}, Role: RoleRaw, position: line}, text, true
 }
 
 func (q SearchQuery) matchesSandbox(s *Sandbox) bool {
 	if q.Sandbox != "" && (s == nil || s.Execution != q.Sandbox) {
 		return false
 	}
+	return q.matchesEscalation(s)
+}
+
+func (q SearchQuery) matchesEscalation(s *Sandbox) bool {
 	return !q.EscalationRequested || (s != nil && s.EscalationRequested != nil && *s.EscalationRequested)
 }
 

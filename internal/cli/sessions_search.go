@@ -71,12 +71,16 @@ per hit. With --all there is no cap unless you pass --max-bytes.
 Matching and excerpts use the whole text, so the match can fall beyond the
 returned prefix.
 
-Only transcripts on the selected page are read again for --full-text.
-Each returned hit is matched again in that second read and reported
-as it is then. The first read alone decides --since and --until membership
-and whether embedded child events are included. When a returned hit is no
-longer a match on its line, that session is reported as a transcript-read
-diagnostic and its hits keep only their excerpts.
+With --all, --full-text uses the text found during the search. It does
+not reopen transcripts to check for later edits or deletions. The search
+is not an atomic snapshot.
+
+Without --all, --full-text reads only the selected page's transcripts again
+and reports each hit as it matches on that second read. The first read alone
+decides --since and --until membership and whether embedded child events are
+included. If a transcript cannot be read again or a hit no longer matches on
+its line, search reports transcript-read, keeps only that session's excerpts
+and marks the report incomplete.
 
 Two searches read the first user event and the last assistant event of each
 session on a page, which is how most sessions began and ended. Where a
@@ -271,8 +275,11 @@ and shows origin and recorded call IDs.`,
 			if err != nil {
 				return err
 			}
+			if all && page.FullText {
+				query.CaptureText = &session.TextCapture{After: page.After, MaxBytes: page.MaxTextBytes}
+			}
 			report := operations.sessionSearch(command.Context(), sessionRoots(loaded), filter, query).Paginate(page)
-			if page.FullText {
+			if !all && page.FullText {
 				report = report.ReadText(command.Context(), query, page.MaxTextBytes)
 			}
 

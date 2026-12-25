@@ -8,11 +8,52 @@ import (
 	"unicode/utf8"
 )
 
-// ReadText returns r with every returned hit carrying its recorded text, cut
-// at maxBytes bytes unless maxBytes is zero. A raw hit's text is its
-// undecoded line. Search keeps only excerpts, so the text is read from the
-// transcripts again: call ReadText on a paginated report to read no more than
-// the page shows. Each hit is matched against query again where the search
+// TextCapture keeps matching text during Search for sessions past a cursor.
+// A zero cursor starts at the first session. A zero MaxBytes keeps whole texts.
+type TextCapture struct {
+	After    Cursor
+	MaxBytes int
+}
+
+type callKey struct{ parent, id string }
+
+type pendingText map[callKey]int
+
+func (h *Hit) awaitsResults(harness Harness) bool {
+	return h.Sandbox != nil && h.Kind == KindToolCall && (harness == HarnessClaude || harness == HarnessClaudeCowork)
+}
+
+func (p pendingText) mayMatch(hit *Hit, query SearchQuery, harness Harness, index int) bool {
+	if query.matchesSandbox(hit.Sandbox) {
+		return true
+	}
+	if !hit.awaitsResults(harness) || hit.CallID == "" || !query.matchesEscalation(hit.Sandbox) {
+		return false
+	}
+	p[callKey{hit.ParentCallID, hit.CallID}] = index
+	return true
+}
+
+func (p pendingText) observe(e event, hits []Hit, want SandboxExecution) {
+	key := callKey{e.parentCallID, e.callID}
+	i, ok := p[key]
+	if !ok {
+		return
+	}
+	if e.kind == KindToolCall {
+		delete(p, key)
+	} else if e.sandbox == nil || e.sandbox.Execution == SandboxUnknown {
+		return
+	}
+	if hits[i].Sandbox.Execution != want {
+		hits[i].Text = ""
+		delete(p, key)
+	}
+}
+
+// ReadText rereads a bounded page's transcripts for the returned hits' text,
+// cut at maxBytes bytes unless maxBytes is zero. A raw hit's text is its
+// undecoded line. Each hit is matched against query again where the search
 // found it and replaced by that match, so a hit and its text always describe
 // one read of one event. A transcript that cannot be read again, or where a
 // hit is no longer a match on its line, is diagnosed, keeps its hits as the
@@ -74,7 +115,7 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 		again.setText(text, maxBytes)
 		*hit = again
 		found++
-		if again.Sandbox != nil && again.Kind == KindToolCall && (m.Harness == HarnessClaude || m.Harness == HarnessClaudeCowork) {
+		if again.awaitsResults(m.Harness) {
 			needResults = true
 		}
 		return needResults || found < len(hits)
@@ -85,8 +126,8 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 			if byPosition[line] == nil {
 				return true
 			}
-			again, matched := matchRawLine(line, data, query.Pattern)
-			return replace(line, again, matched, string(data))
+			again, text, matched := matchRawLine(line, data, query.Pattern)
+			return replace(line, again, matched, text)
 		})
 	} else {
 		position := 0
