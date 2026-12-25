@@ -222,11 +222,11 @@ whatever the page.
 ` + sessionRequestedIDsHelp + `
 
 Text output begins with the same summary: matched, searched, and returned
-counts, the sources, the next cursor when more sessions remain, and the lines
-for requested IDs that did not match. A session with omitted hits ends with a
-line counting them, which are the earlier ones under --from-end. With
---full-text each hit's text follows its line, indented four spaces, with a
-note after text the cap cut.
+counts, the sources, the next cursor when more sessions remain, and the line
+for each requested ID. A session with omitted hits ends with a line counting
+them, which are the earlier ones under --from-end. With --full-text each
+hit's text follows its line, indented four spaces, with a note after text the
+cap cut.
 
 Search sessions also contain "hits", the returned matching events;
 "matched_hits", every matching event in the session; and "omitted_hits", the
