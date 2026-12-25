@@ -38,6 +38,9 @@ func claudeFixture(t *testing.T, root string) string {
 		`{"type":"user","timestamp":"2026-08-20T10:00:09Z","cwd":"/Users/u/proj","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"permission denied","is_error":true}]},"toolUseResult":"Error: permission denied"}`,
 		`this line is not json`,
 		`{"type":"user","isMeta":true,"timestamp":"2026-08-20T10:00:10Z","cwd":"/Users/u/proj","message":{"role":"user","content":"injected context"}}`,
+		`{"type":"user","isMeta":true,"commandTextBlocks":{"own":1,"all":2},"timestamp":"2026-08-20T10:00:11Z","cwd":"/Users/u/proj","message":{"role":"user","content":[{"type":"text","text":"tidy the parser /demo-skill"},{"type":"text","text":"injected skill body"}]}}`,
+		`{"type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"timestamp":"2026-08-20T10:00:12Z","cwd":"/Users/u/proj","message":{"role":"user","content":"injected compaction summary"}}`,
+		`{"type":"attachment","timestamp":"2026-08-20T10:00:13Z","cwd":"/Users/u/proj","attachment":{"type":"queued_command","prompt":"injected queued prompt"}}`,
 	)
 	subagent := filepath.Join(root, "-Users-u-proj", "11111111-aaaa-bbbb-cccc-222222222222", "subagents", "agent-abc.jsonl")
 	writeTranscript(t, subagent, time.Date(2026, 8, 20, 12, 5, 0, 0, time.UTC),
@@ -499,6 +502,18 @@ func TestSearchSkipsInjectedAndMetaText(t *testing.T) {
 
 	if len(injected.Sessions) != 0 {
 		t.Fatalf("injected-context hits = %+v, want none", injected.Sessions)
+	}
+
+	raw := Search(context.Background(), roots, Filter{Harnesses: []Harness{HarnessClaude}}, SearchQuery{Pattern: regexp.MustCompile("(?i)injected"), Raw: true})
+
+	var lines []int
+	for _, entry := range raw.Sessions {
+		for _, hit := range entry.Hits {
+			lines = append(lines, hit.Line)
+		}
+	}
+	if !slices.Equal(lines, []int{7, 8, 9, 10}) {
+		t.Fatalf("raw hit lines = %v, want every undecoded line 7 to 10", lines)
 	}
 }
 

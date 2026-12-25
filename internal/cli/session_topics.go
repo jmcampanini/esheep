@@ -54,8 +54,9 @@ fails, esheep reports transcript-read and marks the scan incomplete.
 Other harnesses discover only .jsonl transcripts.
 
 Work and Cowork transcripts qualify when they contain a supported user message,
-assistant message, tool call, or tool result. Title-only and
-injected-context-only records are excluded, including from --raw searches.
+assistant message, tool call, or tool result. Transcripts holding only titles,
+injected context, or compaction summaries are excluded, including from --raw
+searches.
 Partial or unknown local history qualifies; results do not imply complete
 remote history. A transcript's history_base may reference earlier history
 elsewhere. That history is not expanded or searched through the reference;

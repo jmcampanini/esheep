@@ -573,6 +573,33 @@ func TestSearchAllCapsTextPerHit(t *testing.T) {
 	}
 }
 
+func TestSlashCommandPromptIsTheFirstUserMessage(t *testing.T) {
+	home := filepath.Join(workDir, "slash-command")
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	writeSessionTranscript(t, filepath.Join(home, ".claude", "projects", "project", "sample.jsonl"),
+		`{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"demo summary of earlier work"}}`,
+		`{"type":"user","isMeta":true,"commandTextBlocks":{"own":1,"all":2},"message":{"role":"user","content":[{"type":"text","text":"tidy the parser /demo-skill"},{"type":"text","text":"demo skill body"}]}}`)
+
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"search", ".", "--harness", "claude", "--role", "user", "--full-text"}, want: "Matched 1 session and 1 hit;"},
+		{args: []string{"peek", "--id", "sample", "--line", "1-2"}, want: "1 event"},
+	} {
+		result := runEsheep(t, env, append([]string{"sessions"}, test.args...)...)
+		if result.exitCode != 0 || !strings.Contains(result.stdout, test.want) || !strings.Contains(result.stdout, "\n    tidy the parser /demo-skill\n") ||
+			strings.Contains(result.stdout, "demo skill body") || strings.Contains(result.stdout, "demo summary") {
+			t.Errorf("%v: %#v, want only the typed prompt", test.args, result)
+		}
+	}
+	raw := runEsheep(t, env, "sessions", "search", "demo summary|demo skill body", "--harness", "claude", "--raw")
+	assertSuccess(t, raw)
+	if !strings.Contains(raw.stdout, "Matched 1 session and 2 hits;") {
+		t.Errorf("raw search = %q, want the summary line and the skill body line", raw.stdout)
+	}
+}
+
 func TestCommandSandboxSearch(t *testing.T) {
 	home := filepath.Join(workDir, "command-sandbox")
 	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}

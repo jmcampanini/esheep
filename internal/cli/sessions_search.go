@@ -143,6 +143,11 @@ records flag failures only on MCP calls and may report one MCP call twice
 under different tool names. Decoded search omits web-search events. Use --raw
 to inspect records that are not decoded.
 
+Decoded search omits text that Claude Code or Cowork flags as injected or as
+a compaction summary. One record can hold a prompt beside the skill text its
+slash command injected; the prompt is decoded when the record counts the text
+blocks the user wrote. Use --raw to match the omitted text.
+
 Cowork decoded search supports user and assistant text, tool_use inputs,
 and tool_result text. Thinking, images, documents, system events, rate-limit
 events, and result summaries are not decoded search events. Only tool_result
