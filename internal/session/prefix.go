@@ -53,8 +53,11 @@ func (f *prefixFilter) add(re *syntax.Regexp) bool {
 }
 
 func (f *prefixFilter) addLiteral(runes []rune, fold bool) bool {
-	const maxPrefixRunes = 16
-	if len(f.literals) == 8 || len(runes) < 2 {
+	const (
+		maxLiterals    = 8
+		maxPrefixRunes = 16
+	)
+	if len(f.literals) == maxLiterals || len(runes) < 2 {
 		return false
 	}
 	runes = runes[:min(maxPrefixRunes, len(runes))]
@@ -91,9 +94,9 @@ func (f *prefixFilter) start(text string) int {
 	for i := range len(text) - 1 {
 		candidates := f.first[text[i]] & f.second[text[i+1]]
 		for ; candidates != 0; candidates &= candidates - 1 {
-			// Give dense runs of false candidates back to Go.
+			tooManyFalseCandidates := failed >= 8+i/8
 			prefix := f.literals[bits.TrailingZeros8(candidates)]
-			if failed >= 8+i/8 || hasFoldedPrefix(text[i:], prefix) {
+			if tooManyFalseCandidates || hasFoldedPrefix(text[i:], prefix) {
 				return i
 			}
 			failed++
@@ -106,13 +109,12 @@ func hasFoldedPrefix(text, prefix string) bool {
 	if len(text) < len(prefix) {
 		return false
 	}
-	// Even an ASCII prefix can consume more bytes when folded, as in Key.
-	end := 0
+	foldedBytes := 0
 	for range len(prefix) {
-		_, width := utf8.DecodeRuneInString(text[end:])
-		end += width
+		_, width := utf8.DecodeRuneInString(text[foldedBytes:])
+		foldedBytes += width
 	}
-	return strings.EqualFold(text[:end], prefix)
+	return strings.EqualFold(text[:foldedBytes], prefix)
 }
 
 func (f *prefixFilter) findIndex(pattern *regexp.Regexp, text string) []int {
