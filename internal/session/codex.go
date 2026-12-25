@@ -118,7 +118,6 @@ func (a codexAdapter) discover(root string, _ bool) ([]transcript, []Diagnostic)
 func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	entry := Session{
 		Harness:    HarnessCodex,
-		ID:         codexFallbackID(t.path),
 		ModifiedAt: t.modTime,
 		Origin:     transcriptOrigin(t.subagent),
 		Path:       t.path,
@@ -128,6 +127,9 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	var cwd string
 	decoder := newCodexDecoder(a.scriptCalls)
 	err := forEachLine(t.path, func(line int, data []byte) bool {
+		if line == 1 {
+			entry.ID = codexFallbackID(t.path)
+		}
 		if line > 1 && eligible && !mayBeCodexTurnContext(data) {
 			return true
 		}
@@ -181,6 +183,9 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 		}
 		return ids.matches(entry.ID)
 	})
+	if err == nil && entry.ID == "" {
+		entry.ID = codexFallbackID(t.path)
+	}
 	if len(entry.Projects) == 0 {
 		entry.Projects = projectPaths(cwd)
 	}

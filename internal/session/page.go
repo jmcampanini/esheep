@@ -85,7 +85,8 @@ func (r ListReport) Limit(limit int) ListReport {
 // Paginate returns the page of r that p selects: the sessions after
 // p.After, up to p.Limit of them, each with its first p.HitLimit hits, or
 // its last under p.FromEnd.
-// MatchedSessions, MatchedHits, and Sources keep describing the whole search.
+// MatchedSessions, MatchedHits, RequestedIDs, SearchedSessions, and Sources
+// keep describing the whole search.
 func (r SearchReport) Paginate(p Page) SearchReport {
 	start := slices.IndexFunc(r.Sessions, func(m Match) bool { return !p.After.reached(m.Session) })
 	if start < 0 {

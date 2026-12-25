@@ -146,6 +146,7 @@ func TestSearchTextSummarizesThePageFirst(t *testing.T) {
 		MatchedSessions:   4,
 		NextCursor:        &cursor,
 		RemainingSessions: 3,
+		SearchedSessions:  12,
 		Sessions: []session.Match{{
 			Session:     session.Session{Harness: session.HarnessClaude, Path: "/claude/a.jsonl"},
 			Hits:        []session.Hit{{Excerpt: "first", Line: 1}},
@@ -167,7 +168,7 @@ func TestSearchTextSummarizesThePageFirst(t *testing.T) {
 
 	lines := strings.Split(output.String(), "\n")
 	wantFirst := []string{
-		"Matched 4 sessions and 9 hits; showing 1 session and 1 hit.",
+		"Matched 4 of 12 searched sessions and 9 hits; showing 1 session and 1 hit.",
 		"Sources: claude 3, codex 1, claude-cowork disabled, codex missing /codex/archived.",
 		"3 more sessions; next page: --cursor CURSOR",
 		"",
@@ -177,6 +178,108 @@ func TestSearchTextSummarizesThePageFirst(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), "  3 more hits in this session\n") {
 		t.Errorf("output lacks the omitted-hit line:\n%s", output.String())
+	}
+}
+
+func requestedIDs() []session.RequestedID {
+	return []session.RequestedID{
+		{ID: "loud", Status: session.IDMatched, Transcripts: []session.RequestedTranscript{{Harness: session.HarnessClaude, Path: "/claude/loud.jsonl", Status: session.IDMatched}}},
+		{ID: "gone\x1b[31m", Status: session.IDNotFound, Transcripts: []session.RequestedTranscript{}},
+		{ID: "missed", Reason: session.ReasonIncompleteScan, Status: session.IDUnknown, Transcripts: []session.RequestedTranscript{}},
+		{ID: "old", Reason: session.ReasonSinceSkippedTranscripts, Status: session.IDUnknown, Transcripts: []session.RequestedTranscript{}},
+		{ID: "shared", Status: session.IDNoMatchingEvents, Transcripts: []session.RequestedTranscript{
+			{Harness: session.HarnessClaude, Path: "/claude/a.jsonl", Reason: session.ReasonSubagent, Status: session.IDExcluded},
+			{Harness: session.HarnessClaude, Path: "/claude/b\r.jsonl", Status: session.IDNoMatchingEvents},
+		}},
+		{ID: "left", Status: session.IDExcluded, Transcripts: []session.RequestedTranscript{
+			{Harness: session.HarnessClaudeCowork, Path: "/cowork/a", Reason: session.ReasonArchiveState, Status: session.IDExcluded},
+			{Harness: session.HarnessClaudeCowork, Path: "/cowork/b", Reason: session.ReasonNoConversation, Status: session.IDExcluded},
+		}},
+		{ID: "locked", Status: session.IDUnreadable, Transcripts: []session.RequestedTranscript{{Harness: session.HarnessPi, Path: "/pi/locked.jsonl", Status: session.IDUnreadable}}},
+	}
+}
+
+func requestedIDLines(noEvents string) string {
+	return strings.Join([]string{
+		"ID gone [31m: not-found: no transcript under the searched roots carries this ID.",
+		"ID missed: unknown: not seen, but may exist because the scan is incomplete.",
+		"ID old: unknown: not seen, but may exist in a transcript --since skipped by modification time (omit --since to check those).",
+		"ID shared: no-matching-events: /claude/a.jsonl is a subagent session (pass --subagents to include it); /claude/b .jsonl was searched and " + noEvents + ".",
+		"ID left: excluded: /cowork/a was left out by --archive-state; /cowork/b has no saved conversation event.",
+		"ID locked: unreadable: /pi/locked.jsonl carries this ID but was not read in full.",
+		"",
+	}, "\n")
+}
+
+func TestListTextAccountsForRequestedIDsAfterTheTable(t *testing.T) {
+	t.Parallel()
+	report := session.ListReport{MatchedSessions: 1, RequestedIDs: requestedIDs(), SearchedSessions: 3, Sessions: []session.Session{{Harness: session.HarnessClaude, ID: "loud", Path: "/claude/loud.jsonl"}}}
+	var output bytes.Buffer
+
+	if err := WriteSessionList(&output, report, false); err != nil {
+		t.Fatal(err)
+	}
+
+	want := "/claude/loud.jsonl\n\n" + requestedIDLines("has no event in the period") + "Matched 1 of 3 searched sessions.\n"
+	if !strings.HasSuffix(output.String(), want) {
+		t.Errorf("output =\n%s\nwant it to end\n%s", output.String(), want)
+	}
+}
+
+func TestEmptyListTextReportsWhatItCovered(t *testing.T) {
+	t.Parallel()
+	var output bytes.Buffer
+
+	if err := WriteSessionList(&output, session.ListReport{Complete: true}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := " HARNESS  ID  STARTED  ARCHIVE STATE  ORIGIN  PROJECTS  TITLE  PATH\n\nMatched 0 of 0 searched sessions.\n"; output.String() != want {
+		t.Errorf("output = %q, want %q", output.String(), want)
+	}
+}
+
+func TestSearchTextAccountsForRequestedIDsAfterTheSummary(t *testing.T) {
+	t.Parallel()
+	report := session.SearchReport{RequestedIDs: requestedIDs(), SearchedSessions: 1}
+	var output bytes.Buffer
+
+	if err := WriteSessionSearch(&output, report, false); err != nil {
+		t.Fatal(err)
+	}
+
+	want := "Matched 0 of 1 searched session and 0 hits; showing 0 sessions and 0 hits.\nSources: none.\n" + requestedIDLines("has no matching event")
+	if output.String() != want {
+		t.Errorf("output =\n%s\nwant\n%s", output.String(), want)
+	}
+}
+
+func TestJSONReportsRequestedIDs(t *testing.T) {
+	t.Parallel()
+	ids := []session.RequestedID{
+		{ID: "gone", Status: session.IDNotFound, Transcripts: []session.RequestedTranscript{}},
+		{ID: "old", Reason: session.ReasonSinceSkippedTranscripts, Status: session.IDUnknown, Transcripts: []session.RequestedTranscript{}},
+		{ID: "child", Status: session.IDExcluded, Transcripts: []session.RequestedTranscript{{Harness: session.HarnessPi, Path: "/pi/child.jsonl", Reason: session.ReasonSubagent, Status: session.IDExcluded}}},
+		{ID: "quiet", Status: session.IDNoMatchingEvents, Transcripts: []session.RequestedTranscript{{Harness: session.HarnessPi, Path: "/pi/quiet.jsonl", Status: session.IDNoMatchingEvents}}},
+	}
+	const want = `"requested_ids":[{"id":"gone","status":"not-found","transcripts":[]},` +
+		`{"id":"old","reason":"since-skipped-transcripts","status":"unknown","transcripts":[]},` +
+		`{"id":"child","status":"excluded","transcripts":[{"harness":"pi","path":"/pi/child.jsonl","reason":"subagent","status":"excluded"}]},` +
+		`{"id":"quiet","status":"no-matching-events","transcripts":[{"harness":"pi","path":"/pi/quiet.jsonl","status":"no-matching-events"}]}],` +
+		`"searched_sessions":1,`
+	var list, search bytes.Buffer
+
+	if err := WriteSessionListJSON(&list, session.ListReport{RequestedIDs: ids, SearchedSessions: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteSessionSearchJSON(&search, session.SearchReport{RequestedIDs: ids, SearchedSessions: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, output := range map[string]string{"list": list.String(), "search": search.String()} {
+		if !strings.Contains(output, want) {
+			t.Errorf("%s JSON = %s, want it to contain %s", name, output, want)
+		}
 	}
 }
 
@@ -255,10 +358,10 @@ func TestJSONWritersEmitCompactDocumentsOffTerminal(t *testing.T) {
 		want  string
 		write func(*bytes.Buffer) error
 	}{
-		{name: "sessions list", want: `{"complete":false,"matched_sessions":0,"omitted_sessions":0,"period":{"since":null,"until":null},"sessions":[]}`, write: func(output *bytes.Buffer) error {
+		{name: "sessions list", want: `{"complete":false,"matched_sessions":0,"omitted_sessions":0,"period":{"since":null,"until":null},"requested_ids":[],"searched_sessions":0,"sessions":[]}`, write: func(output *bytes.Buffer) error {
 			return WriteSessionListJSON(output, session.ListReport{Diagnostics: sessionDiagnostics})
 		}},
-		{name: "sessions search", want: `{"complete":false,"has_more":false,"matched_hits":0,"matched_sessions":0,"next_cursor":null,"period":{"since":null,"until":null},"remaining_sessions":0,"sessions":[],"sources":[]}`, write: func(output *bytes.Buffer) error {
+		{name: "sessions search", want: `{"complete":false,"has_more":false,"matched_hits":0,"matched_sessions":0,"next_cursor":null,"period":{"since":null,"until":null},"remaining_sessions":0,"requested_ids":[],"searched_sessions":0,"sessions":[],"sources":[]}`, write: func(output *bytes.Buffer) error {
 			return WriteSessionSearchJSON(output, session.SearchReport{Diagnostics: sessionDiagnostics})
 		}},
 		{name: "sessions read", want: `{"complete":false,"events":[],"next_line":null,"omitted_events":0,"session":{"archived":false,"harness":"pi","id":"abc","modified_at":"0001-01-01T00:00:00Z","origin":{"kind":""},"path":"/t.jsonl","projects":null,"subagent":false,"title":"  雪  <x>&\t\"a\"\n "},"total_events":0}`, write: func(output *bytes.Buffer) error {
@@ -295,7 +398,7 @@ func TestSearchJSONPreservesRawTextAndEvidenceOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	const document = `{"complete":false,"has_more":false,"matched_hits":0,"matched_sessions":0,"next_cursor":null,` +
-		`"period":{"since":null,"until":null},"remaining_sessions":0,"sessions":[` +
+		`"period":{"since":null,"until":null},"remaining_sessions":0,"requested_ids":[],"searched_sessions":0,"sessions":[` +
 		`{"archived":false,"harness":"","id":"","modified_at":"0001-01-01T00:00:00Z",` +
 		`"origin":{"evidence":{"a":"first","z":"last"},"kind":""},"path":"","projects":null,"subagent":false,` +
 		`"hits":[{"excerpt":"","kind":"raw","line":0,"origin":{"kind":""},"role":"","text":"<&>�\u0000\n\"\u2028\u2029"}],` +

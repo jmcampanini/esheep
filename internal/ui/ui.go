@@ -20,7 +20,8 @@ import (
 )
 
 // WriteSessionList writes a human session inventory table, after a line
-// counting the sessions a limit left out, if any.
+// counting the sessions a limit left out, if any, then a line for each
+// requested ID it does not list and the matched and searched counts.
 func WriteSessionList(writer io.Writer, report session.ListReport, color bool) error {
 	if report.OmittedSessions > 0 {
 		if _, err := fmt.Fprintf(writer, "Showing %d of %d sessions; %d omitted by --limit.\n",
@@ -42,18 +43,33 @@ func WriteSessionList(writer io.Writer, report session.ListReport, color bool) e
 			clean(entry.Path),
 		})
 	}
-	return writeTable(writer, headers, rows, color)
+	if err := writeTable(writer, headers, rows, color); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(writer); err != nil {
+		return err
+	}
+	if err := writeUnmatchedIDs(writer, report.RequestedIDs, "has no event in the period"); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(writer, "Matched %d of %d searched %s.\n",
+		report.MatchedSessions, report.SearchedSessions, plural(report.SearchedSessions, "session", "sessions"))
+	return err
 }
 
 // WriteSessionListJSON writes one complete session inventory JSON document.
 func WriteSessionListJSON(writer io.Writer, report session.ListReport) error {
+	if report.RequestedIDs == nil {
+		report.RequestedIDs = []session.RequestedID{}
+	}
 	if report.Sessions == nil {
 		report.Sessions = []session.Session{}
 	}
 	return writeJSON(writer, report)
 }
 
-// WriteSessionSearch writes a summary of the whole search, then the page's
+// WriteSessionSearch writes a summary of the whole search, with a line for
+// each requested ID that did not match, then the page's
 // matching sessions grouped with their hits, each hit addressed as a line
 // number within the canonical transcript path and followed by its text when
 // the report carries it. fromEnd says the page kept each session's last hits,
@@ -64,6 +80,9 @@ func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd b
 		omitted = "earlier"
 	}
 	if err := writeSearchSummary(writer, report); err != nil {
+		return err
+	}
+	if err := writeUnmatchedIDs(writer, report.RequestedIDs, "has no matching event"); err != nil {
 		return err
 	}
 	for _, entry := range report.Sessions {
@@ -205,8 +224,8 @@ func writeSearchSummary(writer io.Writer, report session.SearchReport) error {
 		returnedHits += len(entry.Hits)
 	}
 	lines := []string{
-		fmt.Sprintf("Matched %d %s and %d %s; showing %d %s and %d %s.",
-			report.MatchedSessions, plural(report.MatchedSessions, "session", "sessions"),
+		fmt.Sprintf("Matched %d of %d searched %s and %d %s; showing %d %s and %d %s.",
+			report.MatchedSessions, report.SearchedSessions, plural(report.SearchedSessions, "session", "sessions"),
 			report.MatchedHits, plural(report.MatchedHits, "hit", "hits"),
 			len(report.Sessions), plural(len(report.Sessions), "session", "sessions"),
 			returnedHits, plural(returnedHits, "hit", "hits")),
@@ -222,6 +241,56 @@ func writeSearchSummary(writer io.Writer, report session.SearchReport) error {
 		}
 	}
 	return nil
+}
+
+// writeUnmatchedIDs writes one line for each requested ID that did not match,
+// saying what the scan found instead. noEvents completes a sentence about a
+// transcript that was searched without a match.
+func writeUnmatchedIDs(writer io.Writer, ids []session.RequestedID, noEvents string) error {
+	for _, entry := range ids {
+		if entry.Status == session.IDMatched {
+			continue
+		}
+		outcomes := make([]string, 0, len(entry.Transcripts))
+		for _, transcript := range entry.Transcripts {
+			outcomes = append(outcomes, clean(transcript.Path)+" "+transcriptOutcome(transcript, noEvents))
+		}
+		if len(outcomes) == 0 {
+			outcomes = append(outcomes, unseenOutcome(entry))
+		}
+		if _, err := fmt.Fprintf(writer, "ID %s: %s: %s.\n", clean(entry.ID), entry.Status, strings.Join(outcomes, "; ")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func transcriptOutcome(transcript session.RequestedTranscript, noEvents string) string {
+	switch transcript.Status {
+	case session.IDNoMatchingEvents:
+		return "was searched and " + noEvents
+	case session.IDUnreadable:
+		return "carries this ID but was not read in full"
+	}
+	switch transcript.Reason {
+	case session.ReasonSubagent:
+		return "is a subagent session (pass --subagents to include it)"
+	case session.ReasonNoConversation:
+		return "has no saved conversation event"
+	default:
+		return "was left out by --" + string(transcript.Reason)
+	}
+}
+
+func unseenOutcome(entry session.RequestedID) string {
+	switch {
+	case entry.Status == session.IDNotFound:
+		return "no transcript under the searched roots carries this ID"
+	case entry.Reason == session.ReasonSinceSkippedTranscripts:
+		return "not seen, but may exist in a transcript --since skipped by modification time (omit --since to check those)"
+	default:
+		return "not seen, but may exist because the scan is incomplete"
+	}
 }
 
 // formatSources lists searched roots as matched-session counts per harness,
@@ -261,6 +330,9 @@ func plural(count int, singular, many string) string {
 // WriteSessionSearchJSON streams one JSON document. Encoding errors leave
 // the writer untouched. A write failure can leave a partial document.
 func WriteSessionSearchJSON(writer io.Writer, report session.SearchReport) error {
+	if report.RequestedIDs == nil {
+		report.RequestedIDs = []session.RequestedID{}
+	}
 	if report.Sessions == nil {
 		report.Sessions = []session.Match{}
 	}
