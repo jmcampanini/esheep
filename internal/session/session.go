@@ -854,7 +854,11 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 				continue
 			}
 			if !meta.eligible || meta.session.Path == "" {
-				requested.record(meta.session, IDExcluded, ReasonNoConversation)
+				reason := ReasonNoConversation
+				if slices.ContainsFunc(filter.ExcludeIDs, meta.session.carriesID) {
+					reason = ReasonExcludeID
+				}
+				requested.record(meta.session, IDExcluded, reason)
 				continue
 			}
 			if reason := filter.exclusion(meta.session); reason != "" {

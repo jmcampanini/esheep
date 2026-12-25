@@ -121,6 +121,30 @@ func TestRequestedIDOutcomes(t *testing.T) {
 			search: one("local_empty", seen("title-only", HarnessClaudeCowork, "excluded", "no-conversation")),
 		},
 		{
+			name: "also named by an excluded ID", filter: Filter{IDs: []string{"loud"}, ExcludeIDs: []string{"loud"}},
+			list:   one("loud", seen("loud", HarnessClaude, "excluded", "exclude-id")),
+			search: one("loud", seen("loud", HarnessClaude, "excluded", "exclude-id")),
+		},
+		{
+			name: "excluded subagent", filter: Filter{IDs: []string{"child"}, ExcludeIDs: []string{"child"}},
+			list:   one("child", seen("child", HarnessClaude, "excluded", "exclude-id")),
+			search: one("child", seen("child", HarnessClaude, "excluded", "exclude-id")),
+		},
+		{
+			name: "excluded ID read from a header", filter: Filter{IDs: []string{"archived"}, ExcludeIDs: []string{"archived"}},
+			list:   one("archived", seen("archived", HarnessCodex, "excluded", "exclude-id")),
+			search: one("archived", seen("archived", HarnessCodex, "excluded", "exclude-id")),
+		},
+		{
+			name: "Cowork scope excluded by its component", filter: Filter{IDs: []string{"scope/group/local_plan"}, ExcludeIDs: []string{"local_plan"}},
+			list:   one("scope/group/local_plan", seen("cowork", HarnessClaudeCowork, "excluded", "exclude-id")),
+			search: one("scope/group/local_plan", seen("cowork", HarnessClaudeCowork, "excluded", "exclude-id")),
+		},
+		{
+			name: "excluded ID no transcript carries", filter: Filter{IDs: []string{"loudest"}, ExcludeIDs: []string{"loudest"}},
+			list: unseen("loudest", "not-found", ""), search: unseen("loudest", "not-found", ""),
+		},
+		{
 			name: "not found", filter: Filter{IDs: []string{"loudest"}},
 			list: unseen("loudest", "not-found", ""), search: unseen("loudest", "not-found", ""),
 		},

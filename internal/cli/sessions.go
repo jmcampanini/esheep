@@ -26,7 +26,8 @@ also reports subagent-excluded without changing complete.
 select, by the same exact matching and with the same repeated or
 comma-separated values. A session named by both flags is left out. Exclusion
 comes before --limit, cursors, and every count, so no count includes an
-excluded session, and leaving one out is not reported.
+excluded session. Leaving one out is reported only for a session --id also
+names, in "requested_ids" as described below.
 
 ID values cannot contain line breaks. Values use CSV quoting: to select the
 ID a"b,c, pass --id '"a""b,c"'.
@@ -50,11 +51,13 @@ transcripts the scan examined that carry the ID, sorted by path. Each has
   no-matching-events  The transcript was searched. list: no event is in the
                       period. search: no event matched.
   excluded            A filter left the transcript out. "reason" names the
-                      first that did: no-conversation (a Work or Cowork file
+                      first that did: exclude-id (--exclude-id also names
+                      the session), no-conversation (a Work or Cowork file
                       with no saved conversation event), archive-state,
                       harness (a Codex or Work session in the directories the
-                      two share), project, or subagent. The middle three name
-                      the flag that did it; for subagent, pass --subagents.
+                      two share), project, or subagent. exclude-id,
+                      archive-state, harness, and project name the flag that
+                      did it; for subagent, pass --subagents.
   unreadable          The transcript carries the ID but reading it failed or
                       the scan stopped first.
 

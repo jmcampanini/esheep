@@ -48,6 +48,7 @@ type IDReason string
 // Reasons a transcript is excluded, then reasons an ID is unknown.
 const (
 	ReasonArchiveState   IDReason = "archive-state"
+	ReasonExcludeID      IDReason = "exclude-id"
 	ReasonHarness        IDReason = "harness"
 	ReasonNoConversation IDReason = "no-conversation"
 	ReasonProject        IDReason = "project"
