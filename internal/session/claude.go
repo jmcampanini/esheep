@@ -105,11 +105,13 @@ func claudeLatestTitle(path string) (string, error) {
 
 type claudeEnvelope struct {
 	claudeOriginMetadata
-	Sandboxed json.RawMessage             `json:"sandboxed"`
-	IsMeta    bool                        `json:"isMeta"`
-	Message   messageField[claudeMessage] `json:"message"`
-	Timestamp string                      `json:"timestamp"`
-	Type      string                      `json:"type"`
+	CommandTextBlocks json.RawMessage             `json:"commandTextBlocks"`
+	IsCompactSummary  json.RawMessage             `json:"isCompactSummary"`
+	Sandboxed         json.RawMessage             `json:"sandboxed"`
+	IsMeta            bool                        `json:"isMeta"`
+	Message           messageField[claudeMessage] `json:"message"`
+	Timestamp         string                      `json:"timestamp"`
+	Type              string                      `json:"type"`
 }
 
 func (claudeAdapter) scan(path string, visit func(event) bool) (int, error) {
@@ -128,11 +130,14 @@ func (claudeAdapter) scan(path string, visit func(event) bool) (int, error) {
 }
 
 func (e *claudeEnvelope) events(data []byte, base event, calls claudeCalls, visit func(event) bool) bool {
+	if string(e.IsCompactSummary) == "true" {
+		return true
+	}
 	message := &e.Message.value
 	switch e.Type {
 	case "user":
 		base.origin = e.eventOrigin()
-		return claudeUserEvents(message.Content, e.IsMeta, e.Sandboxed, base, calls, visit)
+		return claudeUserEvents(message.Content, e.IsMeta, e.CommandTextBlocks, e.Sandboxed, base, calls, visit)
 	case "assistant":
 		return claudeAssistantEvents(message.assistantItems(data), base, calls, visit)
 	}
@@ -171,8 +176,9 @@ type claudeContentItem struct {
 
 // claudeUserEvents emits user text and tool results. A user record's content
 // is either the typed prompt string or an array mixing text and tool_result
-// blocks; isMeta marks injected text the human never wrote.
-func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, sandboxed json.RawMessage, base event, calls claudeCalls, visit func(event) bool) bool {
+// blocks; isMeta marks injected text the human never wrote, apart from the
+// blocks commandTextBlocks attributes to them.
+func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, commandTextBlocks, sandboxed json.RawMessage, base event, calls claudeCalls, visit func(event) bool) bool {
 	base.kind = KindMessage
 	if !isMeta && content.text != "" {
 		base.role, base.text = RoleUser, content.text
@@ -191,10 +197,15 @@ func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, sand
 			sandboxed = nil
 		}
 	}
+	userTexts := len(items)
+	if isMeta {
+		userTexts = claudeOwnTextBlocks(commandTextBlocks, items)
+	}
 	for _, item := range items {
 		switch item.Type {
 		case "text":
-			if !isMeta && item.Text != "" {
+			userTexts--
+			if userTexts >= 0 && item.Text != "" {
 				e := base
 				e.role, e.text = RoleUser, item.Text
 				if !visit(e) {
@@ -214,6 +225,28 @@ func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, sand
 		}
 	}
 	return true
+}
+
+// claudeOwnTextBlocks returns how many leading text blocks of an isMeta record
+// the user wrote, or 0 unless the marker's counts fit the record.
+func claudeOwnTextBlocks(marker json.RawMessage, items []claudeContentItem) int {
+	var counts struct {
+		All *int `json:"all"`
+		Own *int `json:"own"`
+	}
+	if json.Unmarshal(marker, &counts) != nil || counts.All == nil || counts.Own == nil {
+		return 0
+	}
+	texts := 0
+	for _, item := range items {
+		if item.Type == "text" {
+			texts++
+		}
+	}
+	if *counts.All != texts || *counts.Own < 0 || *counts.Own > texts {
+		return 0
+	}
+	return *counts.Own
 }
 
 func claudeAssistantEvents(items []claudeContentItem, base event, calls claudeCalls, visit func(event) bool) bool {

@@ -145,6 +145,77 @@ func TestPeekClaudeRepeatedFields(t *testing.T) {
 	}
 }
 
+func TestPeekClaudeInjectedText(t *testing.T) {
+	const (
+		skill  = `{"type":"text","text":"demo skill body"}`
+		typed  = `{"type":"text","text":"tidy the parser /demo-skill"}`
+		mixed  = `[` + typed + `,` + skill + `]`
+		prompt = "tidy the parser /demo-skill"
+	)
+	for _, test := range []struct {
+		content string
+		fields  string
+		name    string
+		want    []string
+	}{
+		{name: "command prompt", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":2}`, content: mixed, want: []string{prompt}},
+		{name: "image between text", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":2}`, content: `[` + typed + `,{"type":"image","source":{}},` + skill + `]`, want: []string{prompt}},
+		{name: "two user blocks", fields: `"isMeta":true,"commandTextBlocks":{"own":2,"all":3}`, content: `[` + typed + `,{"type":"text","text":"keep the tests"},` + skill + `]`, want: []string{prompt, "keep the tests"}},
+		{name: "empty user block", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":2}`, content: `[{"type":"text","text":""},` + skill + `]`},
+		{name: "tool result beside text", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":2}`, content: `[{"type":"tool_result","tool_use_id":"call","content":"tool output"},` + typed + `,` + skill + `]`, want: []string{"tool output", prompt}},
+		{name: "no user blocks", fields: `"isMeta":true,"commandTextBlocks":{"own":0,"all":2}`, content: mixed},
+		{name: "no marker", fields: `"isMeta":true`, content: mixed},
+		{name: "null marker", fields: `"isMeta":true,"commandTextBlocks":null`, content: mixed},
+		{name: "array marker", fields: `"isMeta":true,"commandTextBlocks":[1,2]`, content: mixed},
+		{name: "number marker", fields: `"isMeta":true,"commandTextBlocks":1`, content: mixed},
+		{name: "all above text blocks", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":3}`, content: mixed},
+		{name: "all counts the image", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":3}`, content: `[` + typed + `,{"type":"image","source":{}},` + skill + `]`},
+		{name: "all below text blocks", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":1}`, content: mixed},
+		{name: "own above all", fields: `"isMeta":true,"commandTextBlocks":{"own":3,"all":2}`, content: mixed},
+		{name: "negative own", fields: `"isMeta":true,"commandTextBlocks":{"own":-1,"all":2}`, content: mixed},
+		{name: "fractional own", fields: `"isMeta":true,"commandTextBlocks":{"own":1.5,"all":2}`, content: mixed},
+		{name: "fractional all", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":2.5}`, content: mixed},
+		{name: "string own", fields: `"isMeta":true,"commandTextBlocks":{"own":"1","all":2}`, content: mixed},
+		{name: "string all", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":"2"}`, content: mixed},
+		{name: "missing own", fields: `"isMeta":true,"commandTextBlocks":{"all":2}`, content: mixed},
+		{name: "missing all", fields: `"isMeta":true,"commandTextBlocks":{"own":1}`, content: mixed},
+		{name: "string content", fields: `"isMeta":true,"commandTextBlocks":{"own":1,"all":1}`, content: `"tidy the parser /demo-skill"`},
+		{name: "marker without isMeta", fields: `"commandTextBlocks":{"own":1,"all":2}`, content: mixed, want: []string{prompt, "demo skill body"}},
+		{name: "compact summary", fields: `"isCompactSummary":true`, content: `"summary of earlier work"`},
+		{name: "compact summary blocks", fields: `"isCompactSummary":true`, content: mixed},
+		{name: "false compact summary", fields: `"isCompactSummary":false`, content: `"ordinary prompt"`, want: []string{"ordinary prompt"}},
+		{name: "string compact summary", fields: `"isCompactSummary":"true"`, content: `"ordinary prompt"`, want: []string{"ordinary prompt"}},
+		{name: "summary wording without the flag", fields: `"isMeta":false`, content: `"This session is being continued from a previous conversation"`, want: []string{"This session is being continued from a previous conversation"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+				`{"type":"user","timestamp":"2026-11-20T10:00:00Z","origin":{"kind":"human"},`+test.fields+`,"message":{"role":"user","content":`+test.content+`}}`,
+				`{"type":"assistant","message":{"content":[{"type":"text","text":"reply"}]}}`,
+			)
+
+			report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 2}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := eventTexts(report.Events); len(report.Diagnostics) != 0 || !slices.Equal(got, append(test.want, "reply")) {
+				t.Fatalf("texts = %q, diagnostics = %+v, want %q before the reply", got, report.Diagnostics, test.want)
+			}
+			for _, e := range report.Events[:len(test.want)] {
+				if e.Text == "tool output" {
+					if e.Kind != KindToolResult || e.Role != RoleTool || e.CallID != "call" {
+						t.Errorf("event = %+v, want the tool result", e)
+					}
+					continue
+				}
+				if e.Kind != KindMessage || e.Role != RoleUser || e.Line != 1 || e.Origin.Kind != EventOriginHuman || !e.Timestamp.Equal(time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)) {
+					t.Errorf("event = %+v, want a user message with the record's line, origin, and time", e)
+				}
+			}
+		})
+	}
+}
+
 func TestPeekSelectsLinesWithEventContext(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "-proj", "session.jsonl")
@@ -238,8 +309,8 @@ func TestPeekResolvesOneSessionByID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Peek(claude) error = %v", err)
 	}
-	if !claude.Complete || claude.Session.Harness != HarnessClaude || claude.Session.Title != "Debug permissions" || len(claude.Events) != 4 {
-		t.Errorf("Peek(claude) = %+v, complete %t, with %d events; want the titled Claude session, complete, and 4 events", claude.Session, claude.Complete, len(claude.Events))
+	if !claude.Complete || claude.Session.Harness != HarnessClaude || claude.Session.Title != "Debug permissions" || len(claude.Events) != 5 {
+		t.Errorf("Peek(claude) = %+v, complete %t, with %d events; want the titled Claude session, complete, and 5 events", claude.Session, claude.Complete, len(claude.Events))
 	}
 
 	child, err := Peek(context.Background(), roots, PeekQuery{ID: "agent-abc", Lines: every})

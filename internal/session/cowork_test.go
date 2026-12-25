@@ -47,6 +47,7 @@ func TestCoworkDiscoversOnlyQualifyingSessionAudits(t *testing.T) {
 		{name: "result", body: `{"type":"result","is_error":true,"result":"needle"}`},
 		{name: "injected", body: `{"type":"user","isMeta":true,"message":{"content":"needle"}}`},
 		{name: "synthetic", body: `{"type":"user","isSynthetic":true,"message":{"content":"needle"}}`},
+		{name: "compact-summary", body: `{"type":"user","isCompactSummary":true,"message":{"content":"needle"}}`},
 		{name: "unsupported", body: `{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"needle"},{"type":"image"},{"type":"document"}]}}`},
 		{name: "empty"},
 	} {
@@ -99,6 +100,7 @@ func TestCoworkSearchKeepsPrimaryRequestsAndResponses(t *testing.T) {
 		`{"type":"result","is_error":true,"result":"needle summary"}`,
 		`{"type":"rate_limit_event","details":"needle ignored"}`,
 		`{"type":"user","message":"needle unfinished"`,
+		`{"type":"user","isSynthetic":true,"commandTextBlocks":{"own":1,"all":2},"message":{"content":[{"type":"text","text":"needle command prompt"},{"type":"text","text":"needle skill body"}]}}`,
 	)
 	started := time.Date(2026, 9, 5, 9, 0, 0, 0, time.UTC)
 	writeCoworkCompanion(t, path, map[string]any{
@@ -114,15 +116,15 @@ func TestCoworkSearchKeepsPrimaryRequestsAndResponses(t *testing.T) {
 		name   string
 		query  SearchQuery
 	}{
-		{name: "with children", filter: Filter{IncludeSubagents: true}, lines: []int{2, 3, 4, 5, 6, 7, 8, 9}},
+		{name: "with children", filter: Filter{IncludeSubagents: true}, lines: []int{2, 3, 4, 5, 6, 7, 8, 9, 13}},
 		{name: "Agent request and return", query: SearchQuery{Tool: "agent"}, lines: []int{4, 8}},
 		{name: "child tool excluded", query: SearchQuery{Tool: "Read"}},
 		{name: "child tool included", filter: Filter{IncludeSubagents: true}, query: SearchQuery{Tool: "Read"}, lines: []int{6, 7}},
-		{name: "primary user", query: SearchQuery{Role: RoleUser}, lines: []int{2}},
+		{name: "primary user", query: SearchQuery{Role: RoleUser}, lines: []int{2, 13}},
 		{name: "no inferred primary failure", query: SearchQuery{ErrorsOnly: true}},
 		{name: "structured child failure", filter: Filter{IncludeSubagents: true}, query: SearchQuery{ErrorsOnly: true}, lines: []int{7}},
-		{name: "raw includes saved child and unsupported lines", query: SearchQuery{Raw: true}, lines: []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}},
-		{name: "second folder with archive filter", filter: Filter{ArchiveState: ArchiveArchived, Project: "DOCS"}, lines: []int{2, 3, 4, 8, 9}},
+		{name: "raw includes saved child and unsupported lines", query: SearchQuery{Raw: true}, lines: []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}},
+		{name: "second folder with archive filter", filter: Filter{ArchiveState: ArchiveArchived, Project: "DOCS"}, lines: []int{2, 3, 4, 8, 9, 13}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.query.Pattern = regexp.MustCompile("needle")
