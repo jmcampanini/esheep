@@ -42,9 +42,12 @@ func (*ColorMode) Type() string { return "string" }
 // terminal, and only while NO_COLOR is unset or empty and TERM is not
 // dumb; each stream is judged on its own.
 func UseColor(mode ColorMode, writer io.Writer) bool {
+	return colorEnabled(mode, isTerminal(writer), os.Getenv("NO_COLOR"), os.Getenv("TERM"))
+}
+
+func isTerminal(writer io.Writer) bool {
 	file, ok := writer.(interface{ Fd() uintptr })
-	terminal := ok && term.IsTerminal(file.Fd())
-	return colorEnabled(mode, terminal, os.Getenv("NO_COLOR"), os.Getenv("TERM"))
+	return ok && term.IsTerminal(file.Fd())
 }
 
 func colorEnabled(mode ColorMode, terminal bool, noColor, termName string) bool {

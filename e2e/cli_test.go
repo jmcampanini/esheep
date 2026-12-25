@@ -458,7 +458,7 @@ func TestSessionsWorkflow(t *testing.T) {
 
 	failures := runEsheep(t, environment, "sessions", "search", "--json", "--errors")
 	assertSuccessWithDiagnostics(t, failures, "root-missing")
-	if got := strings.Count(failures.stdout, `"error": true`); got != 2 {
+	if got := strings.Count(failures.stdout, `"error":true`); got != 2 {
 		t.Fatalf("error search hits = %d, want 2\n%s", got, failures.stdout)
 	}
 

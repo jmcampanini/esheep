@@ -16,7 +16,8 @@ terminal, NO_COLOR is unset or empty, and TERM is not dumb; --color=always
 and --color=never override that detection.`
 
 // JSONContractHelp describes structured output and failure reporting.
-const JSONContractHelp = `--json emits one complete JSON document to stdout. Diagnostics and the
-final failure line go to stderr as in text mode, never into the document,
-and the exit status still reports failure. The document never carries
-terminal escapes, whatever --color says.`
+const JSONContractHelp = `--json writes one complete JSON document to stdout followed by a newline.
+It uses two-space indentation on a terminal and one compact line otherwise.
+The document never carries terminal escapes. --color has no effect on JSON.
+Diagnostics and the final failure line go to stderr as in text mode, never
+into the document, and the exit status still reports failure.`
