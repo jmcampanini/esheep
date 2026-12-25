@@ -114,7 +114,7 @@ func TestHelpCompletesCommandsAndTopics(t *testing.T) {
 		want []string
 	}{
 		{name: "root", args: []string{""}, want: []string{"sessions", "exit-codes", "harnesses", "origin", "help"}},
-		{name: "group", args: []string{"sessions", ""}, want: []string{"list", "peek", "search"}},
+		{name: "group", args: []string{"sessions", ""}, want: []string{"list", "read", "search"}},
 		{name: "prefix", args: []string{"sessions", "se"}, want: []string{"search"}},
 		{name: "unknown", args: []string{"unknown", ""}},
 		{name: "leaf", args: []string{"sessions", "list", ""}},

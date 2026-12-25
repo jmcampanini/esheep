@@ -65,9 +65,9 @@ func TestCodexSandboxKeepsScriptRequestsSeparateFromCommands(t *testing.T) {
 		`{"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"plain","arguments":"{\"command\":[\"ls\"]}"}}`,
 		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"direct","output":"done"}}`)
 	roots := Roots{CodexSessions: root}
-	report, err := Peek(t.Context(), roots, PeekQuery{ID: "codex", Lines: []LineRange{{1, 11}}, ScriptCalls: true})
+	report, err := Read(t.Context(), roots, ReadQuery{ID: "codex", Lines: []LineRange{{1, 11}}, ScriptCalls: true})
 	if err != nil || len(report.Events) != 9 {
-		t.Fatalf("peek: %+v, %v", report, err)
+		t.Fatalf("read: %+v, %v", report, err)
 	}
 	for _, e := range report.Events {
 		policy := map[string]string{"script": "workspace-write", "write": "workspace-write", "other": "read-only", "direct": "read-only"}[e.CallID]
@@ -139,9 +139,9 @@ func TestClaudeSandboxConflictingResults(t *testing.T) {
 		`{"type":"user","sandboxed":true,"message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"first"}]}}`,
 		`{"type":"user","sandboxed":false,"message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"second"}]}}`,
 		`{"type":"user","sandboxed":false,"message":{"content":[{"type":"tool_result","tool_use_id":"a"},{"type":"tool_result","tool_use_id":"b"}]}}`)
-	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "conflict", Lines: []LineRange{{1, 4}}})
+	report, err := Read(t.Context(), Roots{Claude: root}, ReadQuery{ID: "conflict", Lines: []LineRange{{1, 4}}})
 	if err != nil || len(report.Events) != 5 {
-		t.Fatalf("peek: %+v, %v", report, err)
+		t.Fatalf("read: %+v, %v", report, err)
 	}
 	for i, want := range []SandboxExecution{SandboxUnknown, SandboxInside, SandboxOutside, SandboxUnknown} {
 		if got := report.Events[i].Sandbox; got == nil || got.Execution != want {

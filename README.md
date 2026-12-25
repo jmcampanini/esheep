@@ -41,7 +41,7 @@ mise run build
 |---|---|
 | `esheep sessions list [--json]` | List historical harness sessions with their canonical transcript paths. |
 | `esheep sessions search [pattern] [--json]` | Search session transcripts in place; hits address transcript lines. |
-| `esheep sessions peek --id <id> --line <lines> [--json]` | Read the events on a session's transcript lines, and the events around them, with their complete text. |
+| `esheep sessions read --id <id> [--line <lines>] [--json]` | Read a session's events with their recorded text, all of them or those on chosen transcript lines. |
 
 The canonical reference is `esheep --help`, each command's `--help`, and the help topics `esheep help exit-codes`, `esheep help harnesses`, and `esheep help origin`.
 

@@ -189,7 +189,7 @@ func TestArgSelectsCallsByExactScalar(t *testing.T) {
 		{name: "exact and case-sensitive", query: RequestQuery{Args: []string{"skill=pr-loop"}}, want: []int{1, 3}},
 		{name: "not a substring", query: RequestQuery{Args: []string{"skill=pr"}}},
 		{name: "with a tool", query: RequestQuery{Args: []string{"skill=pr-loop"}, Tool: "Skill"}, want: []int{1}},
-		{name: "with the tool role", query: RequestQuery{Args: []string{"skill=PR-loop"}, Role: "tool"}, want: []int{2}},
+		{name: "with the tool role", query: RequestQuery{Args: []string{"skill=PR-loop"}, Roles: []string{"tool"}}, want: []int{2}},
 		{name: "repeats hold on one call", query: RequestQuery{Args: []string{"skill=pr-loop", "args=other"}}, want: []int{3}},
 		{name: "repeats held by different calls", query: RequestQuery{Args: []string{"skill=PR-loop", "args=other"}}},
 		{name: "repeats of one path", query: RequestQuery{Args: []string{"skill=pr-loop", "skill=PR-loop"}}},

@@ -491,8 +491,8 @@ func TestSessionsWorkflow(t *testing.T) {
 	}
 
 	const compressedID = "11111111-1111-4111-8111-111111111111"
-	peeked := runEsheep(t, environment, "sessions", "peek", "--id", compressedID, "--line", "2", "--context", "1", "--json")
-	assertSuccessWithDiagnostics(t, peeked, "root-missing")
+	read := runEsheep(t, environment, "sessions", "read", "--id", compressedID, "--line", "2", "--context", "1", "--json")
+	assertSuccessWithDiagnostics(t, read, "root-missing")
 	var events struct {
 		Events []struct {
 			Kind     string `json:"kind"`
@@ -506,25 +506,25 @@ func TestSessionsWorkflow(t *testing.T) {
 		} `json:"session"`
 		TotalEvents int `json:"total_events"`
 	}
-	if err := json.Unmarshal([]byte(peeked.stdout), &events); err != nil {
-		t.Fatalf("decode peek: %v\n%s", err, peeked.stdout)
+	if err := json.Unmarshal([]byte(read.stdout), &events); err != nil {
+		t.Fatalf("decode read: %v\n%s", err, read.stdout)
 	}
 	if events.Session.Path != matches.Sessions[0].Path || events.TotalEvents != 1 || events.OmittedEvents != 0 || len(events.Events) != 1 {
-		t.Fatalf("peek = %#v, want the compressed rollout's one event", events)
+		t.Fatalf("read = %#v, want the compressed rollout's one event", events)
 	}
 	if event := events.Events[0]; event.Line != 2 || event.Position != 1 || event.Kind != "message" || event.Text != "compressed-session-probe" {
-		t.Fatalf("peeked event = %#v", event)
+		t.Fatalf("read event = %#v", event)
 	}
 
-	capped := runEsheep(t, environment, "sessions", "peek", "--id", "11111111-aaaa-bbbb-cccc-222222222222", "--line", "1-3", "--max-bytes", "1")
+	capped := runEsheep(t, environment, "sessions", "read", "--id", "11111111-aaaa-bbbb-cccc-222222222222", "--line", "1-3", "--max-bytes", "1")
 	if capped.exitCode != 0 || !strings.Contains(capped.stdout, "    find the GOMODCACHE bug\n") ||
-		!strings.Contains(capped.stdout, "2 selected events left out by the size cap; raise --max-bytes, resume at --line 2, or pass --all.") {
-		t.Fatalf("capped peek = %#v, want the first line's event and a resume line for the other two", capped)
+		!strings.Contains(capped.stdout, "2 selected events left out by the size cap; raise --max-bytes, resume at line 2 (--line 2- reads on to the end), or pass --all.") {
+		t.Fatalf("capped read = %#v, want the first line's event and a resume line for the other two", capped)
 	}
 
-	unmatched := runEsheep(t, environment, "sessions", "peek", "--id", compressedID, "--line", "1")
+	unmatched := runEsheep(t, environment, "sessions", "read", "--id", compressedID, "--line", "1")
 	if unmatched.exitCode != 1 || unmatched.stdout != "" || !strings.Contains(unmatched.stderr, "esheep: no event to return on line 1 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)\n") {
-		t.Fatalf("peek of an undecoded line = %#v, want exit 1 without events", unmatched)
+		t.Fatalf("read of an undecoded line = %#v, want exit 1 without events", unmatched)
 	}
 
 	if got := snapshotTree(t, home); got != storesBefore {
@@ -585,7 +585,7 @@ func TestSlashCommandPromptIsTheFirstUserMessage(t *testing.T) {
 		want string
 	}{
 		{args: []string{"search", ".", "--harness", "claude", "--role", "user", "--full-text"}, want: "Matched 1 session and 1 hit;"},
-		{args: []string{"peek", "--id", "sample", "--line", "1-2"}, want: "1 event"},
+		{args: []string{"read", "--id", "sample", "--line", "1-2"}, want: "1 event"},
 	} {
 		result := runEsheep(t, env, append([]string{"sessions"}, test.args...)...)
 		if result.exitCode != 0 || !strings.Contains(result.stdout, test.want) || !strings.Contains(result.stdout, "\n    tidy the parser /demo-skill\n") ||
@@ -597,6 +597,63 @@ func TestSlashCommandPromptIsTheFirstUserMessage(t *testing.T) {
 	assertSuccess(t, raw)
 	if !strings.Contains(raw.stdout, "Matched 1 session and 2 hits;") {
 		t.Errorf("raw search = %q, want the summary line and the skill body line", raw.stdout)
+	}
+}
+
+func TestReadWholeSessionByRoleWithEventCap(t *testing.T) {
+	home := filepath.Join(workDir, "read-whole")
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	writeSessionTranscript(t, filepath.Join(home, ".claude", "projects", "project", "sample.jsonl"),
+		`{"type":"user","message":{"content":"hé`+strings.Repeat("!", 5000)+`"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"ok"},{"type":"tool_use","name":"Bash","id":"call","input":{"command":"build"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"built"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"done"}]}}`)
+	storeBefore := snapshotTree(t, home)
+	type event struct {
+		Line      int    `json:"line"`
+		Position  int    `json:"position"`
+		Text      string `json:"text"`
+		TextBytes int    `json:"text_bytes"`
+		TextCut   bool   `json:"text_cut"`
+	}
+	read := func(flags ...string) (events []event, omitted int, nextLine *int) {
+		t.Helper()
+		result := runEsheep(t, env, append([]string{"sessions", "read", "--id", "sample", "--json"}, flags...)...)
+		assertSuccessWithDiagnostics(t, result, "root-missing")
+		var report struct {
+			Events        []event `json:"events"`
+			NextLine      *int    `json:"next_line"`
+			OmittedEvents int     `json:"omitted_events"`
+			TotalEvents   int     `json:"total_events"`
+		}
+		if err := json.Unmarshal([]byte(result.stdout), &report); err != nil {
+			t.Fatalf("decode read: %v\n%s", err, result.stdout)
+		}
+		if report.TotalEvents != 5 {
+			t.Fatalf("total events = %d, want 5", report.TotalEvents)
+		}
+		return report.Events, report.OmittedEvents, report.NextLine
+	}
+
+	cut := event{Line: 1, Position: 1, Text: "h", TextBytes: 5003, TextCut: true}
+	reply := event{Line: 2, Position: 2, Text: "ok"}
+	last := event{Line: 4, Position: 5, Text: "do", TextBytes: 4, TextCut: true}
+	events, omitted, nextLine := read("--role", "user", "--role", "assistant", "--max-event-bytes", "2", "--max-bytes", "600")
+	if !slices.Equal(events, []event{cut, reply, last}) || omitted != 0 || nextLine != nil {
+		t.Errorf("read = %+v, omitted %d, next line %v; want every message cut to two bytes under the cap", events, omitted, nextLine)
+	}
+
+	events, omitted, nextLine = read("--role", "user,assistant", "--max-bytes", "300")
+	if len(events) != 1 || events[0].TextBytes != 5003 || omitted != 2 || nextLine == nil || *nextLine != 2 {
+		t.Fatalf("capped read = %+v, omitted %d, next line %v; want the first message cut and line 2 next", events, omitted, nextLine)
+	}
+	events, omitted, _ = read("--role", "user,assistant", "--line", fmt.Sprintf("%d-", *nextLine))
+	if want := []event{reply, {Line: 4, Position: 5, Text: "done"}}; !slices.Equal(events, want) || omitted != 0 {
+		t.Errorf("resumed read = %+v, omitted %d; want %+v", events, omitted, want)
+	}
+
+	if got := snapshotTree(t, home); got != storeBefore {
+		t.Error("read modified the session store")
 	}
 }
 
@@ -629,7 +686,7 @@ func TestCommandSandboxSearch(t *testing.T) {
 	if hit.Line != 1 || !strings.Contains(hit.Text, "build") || hit.Sandbox.Execution != "outside" || !hit.Sandbox.Requested {
 		t.Fatalf("hit: %+v", hit)
 	}
-	for _, args := range [][]string{args, {"sessions", "peek", "--id", "sample", "--line", "2"}} {
+	for _, args := range [][]string{args, {"sessions", "read", "--id", "sample", "--line", "2"}} {
 		result := runEsheep(t, env, args...)
 		if result.exitCode != 0 || !strings.Contains(result.stdout, "sandbox=outside escalation_requested=true") {
 			t.Errorf("%v: %#v", args, result)
@@ -652,7 +709,7 @@ func TestUnknownEscalationIsVisibleInText(t *testing.T) {
 		`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"await tools.exec_command(opts)"}}`)
 	for _, args := range [][]string{
 		{"sessions", "search", "--harness", "codex", "--sandbox", "unknown"},
-		{"sessions", "peek", "--id", "request", "--line", "3"},
+		{"sessions", "read", "--id", "request", "--line", "3"},
 	} {
 		result := runEsheep(t, env, args...)
 		if result.exitCode != 0 || !strings.Contains(result.stdout, "sandbox=unknown policy=workspace-write escalation_requested=unknown") {

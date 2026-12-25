@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +28,8 @@ func TestReadTextReturnsTheFirstPromptAndTheFinalReplyWhole(t *testing.T) {
 	roots := Roots{Claude: root}
 	everything := regexp.MustCompile(".")
 
-	prompts := searchPageText(roots, SearchQuery{Pattern: everything, Role: RoleUser}, Page{HitLimit: 1}, 0)
-	replies := searchPageText(roots, SearchQuery{Pattern: everything, Role: RoleAssistant}, Page{FromEnd: true, HitLimit: 1}, 0)
+	prompts := searchPageText(roots, SearchQuery{Pattern: everything, Roles: []Role{RoleUser}}, Page{HitLimit: 1}, 0)
+	replies := searchPageText(roots, SearchQuery{Pattern: everything, Roles: []Role{RoleAssistant}}, Page{FromEnd: true, HitLimit: 1}, 0)
 	calls := searchPageText(roots, SearchQuery{Tool: "Read"}, Page{}, 0)
 
 	for _, test := range []struct {
@@ -48,6 +49,43 @@ func TestReadTextReturnsTheFirstPromptAndTheFinalReplyWhole(t *testing.T) {
 		if hit.Line != test.line || hit.Text != test.text || hit.TextCut || hit.TextBytes != 0 {
 			t.Errorf("%s: hit = line %d, text %q, cut %v; want line %d with the whole text %q", test.name, hit.Line, hit.Text, hit.TextCut, test.line, test.text)
 		}
+	}
+}
+
+func TestSearchRolesMatchAsAUnionBeforeHitLimits(t *testing.T) {
+	root := t.TempDir()
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+		`{"type":"user","message":{"content":"first ask"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"ls"}},{"type":"text","text":"reply"}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"output"}]}}`,
+		`{"type":"user","message":{"content":"second ask"}}`,
+	)
+	roots := Roots{Claude: root}
+	query := SearchQuery{Pattern: regexp.MustCompile("."), Roles: []Role{RoleAssistant, RoleUser}}
+	captured := query
+	captured.CaptureText = &TextCapture{}
+
+	for _, test := range []struct {
+		name   string
+		report SearchReport
+		want   []string
+	}{
+		{name: "every hit", report: Search(t.Context(), roots, Filter{}, captured).Paginate(Page{}), want: []string{"first ask", "reply", "second ask"}},
+		{name: "first hits", report: searchPageText(roots, query, Page{HitLimit: 2}, 0), want: []string{"first ask", "reply"}},
+		{name: "last hits", report: searchPageText(roots, query, Page{FromEnd: true, HitLimit: 2}, 0), want: []string{"reply", "second ask"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if len(test.report.Sessions) != 1 || test.report.MatchedHits != 3 {
+				t.Fatalf("report = %+v, want three matching hits in one session", test.report)
+			}
+			var texts []string
+			for _, hit := range test.report.Sessions[0].Hits {
+				texts = append(texts, hit.Text)
+			}
+			if !slices.Equal(texts, test.want) {
+				t.Errorf("texts = %q, want %q", texts, test.want)
+			}
+		})
 	}
 }
 

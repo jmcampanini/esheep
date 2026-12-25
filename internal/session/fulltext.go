@@ -156,9 +156,15 @@ func (h *Hit) setText(text string, maxBytes int) {
 		h.Text = text
 		return
 	}
+	h.Text, h.TextBytes, h.TextCut = textPrefix(text, maxBytes), len(text), true
+}
+
+// textPrefix copies the first maxBytes bytes of a longer text, cut back to a
+// UTF-8 boundary.
+func textPrefix(text string, maxBytes int) string {
 	end := maxBytes
 	for end > 0 && !utf8.RuneStart(text[end]) {
 		end--
 	}
-	h.Text, h.TextBytes, h.TextCut = strings.Clone(text[:end]), len(text), true
+	return strings.Clone(text[:end])
 }

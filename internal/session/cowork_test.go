@@ -120,7 +120,7 @@ func TestCoworkSearchKeepsPrimaryRequestsAndResponses(t *testing.T) {
 		{name: "Agent request and return", query: SearchQuery{Tool: "agent"}, lines: []int{4, 8}},
 		{name: "child tool excluded", query: SearchQuery{Tool: "Read"}},
 		{name: "child tool included", filter: Filter{IncludeSubagents: true}, query: SearchQuery{Tool: "Read"}, lines: []int{6, 7}},
-		{name: "primary user", query: SearchQuery{Role: RoleUser}, lines: []int{2, 13}},
+		{name: "primary user", query: SearchQuery{Roles: []Role{RoleUser}}, lines: []int{2, 13}},
 		{name: "no inferred primary failure", query: SearchQuery{ErrorsOnly: true}},
 		{name: "structured child failure", filter: Filter{IncludeSubagents: true}, query: SearchQuery{ErrorsOnly: true}, lines: []int{7}},
 		{name: "raw includes saved child and unsupported lines", query: SearchQuery{Raw: true}, lines: []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}},

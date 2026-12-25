@@ -32,7 +32,7 @@ type configLoader func(config.LoadOptions) (config.LoadResult, error)
 
 type commandOperations struct {
 	sessionList   func(context.Context, session.Roots, session.Filter) session.ListReport
-	sessionPeek   func(context.Context, session.Roots, session.PeekQuery) (session.PeekReport, error)
+	sessionRead   func(context.Context, session.Roots, session.ReadQuery) (session.ReadReport, error)
 	sessionSearch func(context.Context, session.Roots, session.Filter, session.SearchQuery) session.SearchReport
 }
 
@@ -85,7 +85,7 @@ func execute(root *cobra.Command, args []string) int {
 func newRootCommand(load configLoader) *cobra.Command {
 	return newRootCommandWithOperations(load, commandOperations{
 		sessionList:   session.List,
-		sessionPeek:   session.Peek,
+		sessionRead:   session.Read,
 		sessionSearch: session.Search,
 	})
 }
@@ -114,7 +114,8 @@ how a session's and an event's origin are decided.
 Common tasks:
   List recent sessions:          esheep sessions list
   Find a session by content:     esheep sessions search 'budget review'
-  Read a search hit in full:     esheep sessions peek --id ID --line 120
+  Read a search hit in full:     esheep sessions read --id ID --line 120
+  Read a session from its start: esheep sessions read --id ID
 
 Command groups:
   sessions  Historical session transcripts:  esheep sessions --help`,

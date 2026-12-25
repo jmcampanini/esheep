@@ -79,7 +79,7 @@ func TestCoworkPeriodRespectsEmbeddedSubagentsAndAuditTimestamp(t *testing.T) {
 			filter := Filter{IncludeSubagents: subagents, Since: time.Date(2026, 9, 14, 0, 0, 0, 0, time.UTC)}
 
 			inventory := List(context.Background(), Roots{ClaudeCowork: root}, filter)
-			matches := Search(context.Background(), Roots{ClaudeCowork: root}, filter, SearchQuery{Role: RoleUser})
+			matches := Search(context.Background(), Roots{ClaudeCowork: root}, filter, SearchQuery{Roles: []Role{RoleUser}})
 
 			want := 0
 			if subagents {

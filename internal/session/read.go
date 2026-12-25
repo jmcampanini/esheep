@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,17 +15,17 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultPeekBytes caps the events a peek returns, measured as their compact
+// DefaultReadBytes caps the events a read returns, measured as their compact
 // JSON encoding, when the request sets neither a cap nor all.
-const DefaultPeekBytes = 24000
+const DefaultReadBytes = 24000
 
 // Event is one decoded transcript event carrying its recorded text.
 // Line addresses the event's transcript line, which several events can share.
 // Position is the event's 1-based place among every event decoded from the
 // transcript, so consecutive positions mean adjacent events. OmittedContent
 // names the recorded types of a tool result's content blocks that hold no
-// text and so are absent from Text. TextCut marks text a peek shortened to
-// fit its cap, and TextBytes is then the size of the whole recorded text.
+// text and so are absent from Text. TextCut marks text a read shortened to
+// fit a cap, and TextBytes is then the size of the whole recorded text.
 // CallID and ParentCallID relate events as they do on a Hit.
 type Event struct {
 	CallID         string      `json:"call_id,omitempty"`
@@ -45,14 +46,17 @@ type Event struct {
 }
 
 // LineRange selects the transcript lines First through Last, 1-based and
-// inclusive.
+// inclusive. A Last of LastLine extends the range to the transcript's end.
 type LineRange struct {
 	First int
 	Last  int
 }
 
-// ParseLineRange converts a user-supplied line number ("12") or inclusive
-// range ("12-20").
+// LastLine is the Last of a range that runs to the end of the transcript.
+const LastLine = math.MaxInt
+
+// ParseLineRange converts a user-supplied line number ("12"), inclusive range
+// ("12-20"), or range open to the end of the transcript ("12-").
 func ParseLineRange(value string) (LineRange, error) {
 	first, last, isRange := strings.Cut(value, "-")
 	if !isRange {
@@ -60,11 +64,14 @@ func ParseLineRange(value string) (LineRange, error) {
 	}
 	lines := LineRange{}
 	var err error
-	if lines.First, err = strconv.Atoi(first); err == nil {
+	lines.First, err = strconv.Atoi(first)
+	if isRange && last == "" {
+		lines.Last = LastLine
+	} else if err == nil {
 		lines.Last, err = strconv.Atoi(last)
 	}
 	if err != nil || lines.First < 1 || lines.Last < lines.First {
-		return LineRange{}, fmt.Errorf("session: line %q is not a line number (12) or ascending range (12-20)", value)
+		return LineRange{}, fmt.Errorf("session: line %q is not a line number (12), ascending range (12-20), or open range (12-)", value)
 	}
 	return lines, nil
 }
@@ -73,33 +80,40 @@ func (r LineRange) String() string {
 	if r.First == r.Last {
 		return strconv.Itoa(r.First)
 	}
+	if r.Last == LastLine {
+		return fmt.Sprintf("%d-", r.First)
+	}
 	return fmt.Sprintf("%d-%d", r.First, r.Last)
 }
 
-// PeekQuery selects events from the one session ID names. Lines selects the
-// events on those transcript lines and Context adds that many returned events
-// before and after them. MaxBytes caps the returned events' total size as
-// compact JSON; zero removes the cap. IncludeSubagents returns embedded child
-// activity, which is otherwise counted but left out. ScriptCalls reads the
-// commands and MCP calls a Codex script ran without failing, which are
-// otherwise not events at all.
-type PeekQuery struct {
+// ReadQuery selects events from the one session ID names. Roles leaves only
+// events of any listed role to select, and all of them when it is empty.
+// Lines selects the events on those transcript lines, or every event when it
+// is empty, and Context adds that many events before and after them.
+// MaxEventBytes caps the text of each event, and MaxBytes then caps the
+// returned events' total size as compact JSON; zero removes either cap.
+// IncludeSubagents returns embedded child activity, which is otherwise counted
+// but left out. ScriptCalls reads the commands and MCP calls a Codex script ran
+// without failing, which are otherwise not events at all.
+type ReadQuery struct {
 	Context          int
 	ID               string
 	IncludeSubagents bool
 	Lines            []LineRange
 	MaxBytes         int
+	MaxEventBytes    int
+	Roles            []Role
 	ScriptCalls      bool
 }
 
-// PeekReport holds the selected events of one session in transcript order.
+// ReadReport holds the selected events of one session in transcript order.
 // Complete is false when a session root or candidate transcript could not be
 // read, so the ID may also name a transcript the report does not know of.
 // TotalEvents counts every event decoded from the transcript. OmittedEvents
 // counts the selected events the cap left out, and NextLine is the line of
 // the first event on a selected line among them, nil when the cap left out
 // none. Its JSON form omits Diagnostics, as ListReport's does.
-type PeekReport struct {
+type ReadReport struct {
 	Complete      bool         `json:"complete"`
 	Diagnostics   []Diagnostic `json:"-"`
 	Events        []Event      `json:"events"`
@@ -109,14 +123,14 @@ type PeekReport struct {
 	TotalEvents   int          `json:"total_events"`
 }
 
-// Peek reads the events the query selects from the one session its ID names,
+// Read reads the events the query selects from the one session its ID names,
 // looking among subagent transcripts too. It fails without events when the ID
 // names no session or several, the transcript cannot be read to its end, or a
 // selected line range holds no returned event. A report whose Complete is
 // false carries the events of the one session found.
-func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error) {
+func Read(ctx context.Context, roots Roots, query ReadQuery) (ReadReport, error) {
 	sessions, _, diagnostics, complete := collect(ctx, roots, Filter{IDs: []string{query.ID}, IncludeSubagents: true}, query.ScriptCalls)
-	report := PeekReport{Complete: complete, Diagnostics: diagnostics}
+	report := ReadReport{Complete: complete, Diagnostics: diagnostics}
 	if len(sessions) == 0 {
 		hint := ", and an ID that 'sessions search --script-calls' found needs --script-calls here too"
 		if query.ScriptCalls {
@@ -129,20 +143,24 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 		for _, entry := range sessions {
 			paths = append(paths, entry.session.Path)
 		}
-		return report, fmt.Errorf("ID %q names %d transcripts, so peek cannot choose one: %s", query.ID, len(sessions), strings.Join(paths, ", "))
+		return report, fmt.Errorf("ID %q names %d transcripts, so read cannot choose one: %s", query.ID, len(sessions), strings.Join(paths, ", "))
 	}
 	entry := sessions[0]
 	report.Session = entry.session
 
 	var events []Event
-	var childLines []int
+	var withheld withheldEvents
 	malformed, err := entry.adapter.scan(entry.session.Path, func(e event) bool {
 		report.TotalEvents++
 		if e.subagent && !query.IncludeSubagents {
-			childLines = append(childLines, e.line)
+			withheld.child = append(withheld.child, lineRole{e.line, e.role})
 			return true
 		}
-		events = append(events, Event{
+		if !selectsRole(query.Roles, e.role) {
+			withheld.otherRole = append(withheld.otherRole, lineRole{e.line, e.role})
+			return true
+		}
+		decoded := Event{
 			CallID:         e.callID,
 			Error:          e.failed,
 			Kind:           e.kind,
@@ -156,7 +174,11 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 			Text:           e.text,
 			Timestamp:      e.timestamp,
 			Tool:           e.tool,
-		})
+		}
+		if query.MaxEventBytes != 0 && len(e.text) > query.MaxEventBytes {
+			decoded.Text, decoded.TextBytes, decoded.TextCut = textPrefix(e.text, query.MaxEventBytes), len(e.text), true
+		}
+		events = append(events, decoded)
 		return true
 	})
 	if err != nil {
@@ -171,7 +193,7 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 
 	requested, around, unmatched := query.selectEvents(events)
 	if len(unmatched) != 0 {
-		return report, query.noEventError(entry, unmatched, childLines)
+		return report, query.noEventError(entry, unmatched, withheld)
 	}
 	returned := query.fit(events, requested, around)
 	for index := range events {
@@ -186,22 +208,35 @@ func Peek(ctx context.Context, roots Roots, query PeekQuery) (PeekReport, error)
 	return report, nil
 }
 
+// lineRole is the line and role of an event the report leaves out.
+type lineRole struct {
+	line int
+	role Role
+}
+
+// withheldEvents are the decoded events a read does not select from: child
+// events without IncludeSubagents, and otherwise events of unselected roles.
+type withheldEvents struct {
+	child     []lineRole
+	otherRole []lineRole
+}
+
 // noEventError says why each of the unmatched line ranges returned no event,
-// reading the transcript again for what the peek's own scan does not keep.
-// childLines are the lines of the child events the peek withheld. No event
-// of the peek's own scan is on an unmatched line, so an event that a scan
-// with script calls finds there is a script's call.
-func (q PeekQuery) noEventError(entry located, unmatched []LineRange, childLines []int) error {
+// reading the transcript again for what the read's own scan does not keep.
+// The only events of the read's own scan on an unmatched line are withheld
+// ones, so any other event that a scan with script calls finds there is a
+// script's call.
+func (q ReadQuery) noEventError(entry located, unmatched []LineRange, withheld withheldEvents) error {
 	path := entry.session.Path
 	lastLine := 0
 	err := forEachLine(path, func(line int, _ []byte) bool {
 		lastLine = line
 		return true
 	})
-	var withScriptCalls []int
+	var withScriptCalls []lineRole
 	if scripts, ok := entry.adapter.(scriptCallAdapter); ok && !q.ScriptCalls && err == nil {
 		_, err = scripts.withScriptCalls().scan(path, func(e event) bool {
-			withScriptCalls = append(withScriptCalls, e.line)
+			withScriptCalls = append(withScriptCalls, lineRole{e.line, e.role})
 			return true
 		})
 	}
@@ -212,13 +247,22 @@ func (q PeekQuery) noEventError(entry located, unmatched []LineRange, childLines
 	const rawSearchHint = "'sessions search <pattern> --raw --subagents --id <id>' matches such lines"
 	reasons := make([]string, 0, len(unmatched))
 	for _, lines := range unmatched {
-		within := func(line int) bool { return lines.First <= line && line <= lines.Last }
+		childRoles := rolesOn(lines, withheld.child)
+		otherRoles := rolesOn(lines, withheld.otherRole)
+		scriptRoles := rolesOn(lines, withScriptCalls)
+		selected := func(role Role) bool { return selectsRole(q.Roles, role) }
 		var reason string
 		switch {
-		case slices.ContainsFunc(childLines, within):
+		case slices.ContainsFunc(childRoles, selected):
 			reason = "child activity; add --subagents"
-		case slices.ContainsFunc(withScriptCalls, within):
+		case slices.ContainsFunc(scriptRoles, selected):
 			reason = "a script's call; add --script-calls"
+		case len(otherRoles) != 0:
+			reason = "only events of other roles; add --role " + joinRoles(otherRoles)
+		case len(childRoles) != 0:
+			reason = "child activity of other roles; add --subagents and --role " + joinRoles(childRoles)
+		case len(scriptRoles) != 0:
+			reason = "a script's call of another role; add --script-calls and --role " + joinRoles(scriptRoles)
 		case lines.First > lastLine:
 			reason = fmt.Sprintf("past the end; the transcript ends at line %d", lastLine)
 		case lines.Last > lastLine:
@@ -231,11 +275,29 @@ func (q PeekQuery) noEventError(entry located, unmatched []LineRange, childLines
 	return fmt.Errorf("no event to return on line %s", strings.Join(reasons, ", "))
 }
 
+// rolesOn returns the roles of the events on lines, each once.
+func rolesOn(lines LineRange, events []lineRole) []Role {
+	var roles []Role
+	for _, e := range events {
+		if lines.First <= e.line && e.line <= lines.Last && !slices.Contains(roles, e.role) {
+			roles = append(roles, e.role)
+		}
+	}
+	return roles
+}
+
 // selectEvents returns the indexes of the events on the selected lines, in
 // transcript order, and of their context, nearest first, or the line ranges
-// that hold no event. Events arrive in transcript order, so each line range
-// covers one run of them.
-func (q PeekQuery) selectEvents(events []Event) (requested, around []int, unmatched []LineRange) {
+// that hold no event. A query without lines selects every event. Events arrive
+// in transcript order, so each line range covers one run of them.
+func (q ReadQuery) selectEvents(events []Event) (requested, around []int, unmatched []LineRange) {
+	if len(q.Lines) == 0 {
+		for index := range events {
+			requested = append(requested, index)
+		}
+		return requested, nil, nil
+	}
+
 	const far = -1
 	distance := make([]int, len(events))
 	for index := range distance {
@@ -277,10 +339,10 @@ func (q PeekQuery) selectEvents(events []Event) (requested, around []int, unmatc
 // fit reports which selected events the cap admits, cutting text in events
 // where it must. Requested events are admitted a transcript line at a time
 // until a line does not fit. The first line is always admitted, with its text
-// cut as far as the cap needs, so a peek that resumes at NextLine always
+// cut as far as the cap needs, so a read that resumes at NextLine always
 // advances. Context is admitted nearest first, and only once every requested
 // event fits whole.
-func (q PeekQuery) fit(events []Event, requested, around []int) []bool {
+func (q ReadQuery) fit(events []Event, requested, around []int) []bool {
 	returned := make([]bool, len(events))
 	if q.MaxBytes == 0 {
 		for _, index := range slices.Concat(requested, around) {
@@ -325,7 +387,7 @@ func (q PeekQuery) fit(events []Event, requested, around []int) []bool {
 }
 
 // encodedSize is the size of the event's compact JSON encoding, the unit a
-// peek's cap counts.
+// read's cap counts.
 func encodedSize(e Event) int {
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
@@ -354,8 +416,9 @@ func cutLineToFit(events []Event, line []int, limit int) {
 
 // cutToFit shortens the event's text at a UTF-8 boundary, recording the cut,
 // until the event encodes within limit bytes or no text is left. An event
-// that cutting cannot make smaller stays whole. It returns the event's
-// encoded size.
+// that cutting cannot make smaller keeps its text. An event whose text is
+// already cut keeps the size recorded for its whole text. It returns the
+// event's encoded size.
 func cutToFit(e *Event, limit int) int {
 	whole := *e
 	size := encodedSize(whole)
@@ -363,7 +426,9 @@ func cutToFit(e *Event, limit int) int {
 		return size
 	}
 
-	e.TextBytes, e.TextCut = len(whole.Text), true
+	if !whole.TextCut {
+		e.TextBytes, e.TextCut = len(whole.Text), true
+	}
 	fits := func(length int) bool {
 		for length > 0 && length < len(whole.Text) && !utf8.RuneStart(whole.Text[length]) {
 			length--

@@ -99,11 +99,11 @@ func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd b
 	return nil
 }
 
-// WriteSessionPeek writes one session's selected events with their text,
+// WriteSessionRead writes one session's selected events with their text,
 // each addressed as a line number within the canonical transcript path. A
 // count stands in wherever the session's other events are not shown, and the
 // last line reports what the size cap left out.
-func WriteSessionPeek(writer io.Writer, report session.PeekReport) error {
+func WriteSessionRead(writer io.Writer, report session.ReadReport) error {
 	if err := writeSessionHeader(writer, report.Session); err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func WriteSessionPeek(writer io.Writer, report session.PeekReport) error {
 			return err
 		}
 		shown = event.Position
-		if err := writePeekEvent(writer, event); err != nil {
+		if err := writeReadEvent(writer, event); err != nil {
 			return err
 		}
 	}
@@ -130,14 +130,14 @@ func WriteSessionPeek(writer io.Writer, report session.PeekReport) error {
 	}
 	resume := ""
 	if report.NextLine != nil {
-		resume = fmt.Sprintf(", resume at --line %d", *report.NextLine)
+		resume = fmt.Sprintf(", resume at line %[1]d (--line %[1]d- reads on to the end)", *report.NextLine)
 	}
 	_, err := fmt.Fprintf(writer, "\n%d selected %s left out by the size cap; raise --max-bytes%s, or pass --all.\n",
 		report.OmittedEvents, plural(report.OmittedEvents, "event", "events"), resume)
 	return err
 }
 
-func writePeekEvent(writer io.Writer, event session.Event) error {
+func writeReadEvent(writer io.Writer, event session.Event) error {
 	markers := ""
 	if len(event.OmittedContent) != 0 {
 		markers += " omitted_content=" + clean(strings.Join(event.OmittedContent, ","))
@@ -177,8 +177,8 @@ func writeEventsNotShown(writer io.Writer, count int) error {
 	return err
 }
 
-// WriteSessionPeekJSON writes one complete session events JSON document.
-func WriteSessionPeekJSON(writer io.Writer, report session.PeekReport) error {
+// WriteSessionReadJSON writes one complete session events JSON document.
+func WriteSessionReadJSON(writer io.Writer, report session.ReadReport) error {
 	if report.Events == nil {
 		report.Events = []session.Event{}
 	}

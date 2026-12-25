@@ -65,6 +65,35 @@ func ParseRole(value string) (Role, error) {
 	}
 }
 
+// parseRoles converts user-supplied role names, keeping each role once.
+func parseRoles(values []string) ([]Role, error) {
+	var roles []Role
+	for _, value := range values {
+		role, err := ParseRole(value)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(roles, role) {
+			roles = append(roles, role)
+		}
+	}
+	return roles, nil
+}
+
+// selectsRole reports whether roles include role. Empty roles include all.
+func selectsRole(roles []Role, role Role) bool {
+	return len(roles) == 0 || slices.Contains(roles, role)
+}
+
+// joinRoles formats roles as one comma-separated flag value.
+func joinRoles(roles []Role) string {
+	names := make([]string, 0, len(roles))
+	for _, role := range roles {
+		names = append(names, string(role))
+	}
+	return strings.Join(names, ",")
+}
+
 // event is one interpreted transcript record component. structured marks a
 // tool call whose text its grammar records as JSON arguments rather than as
 // plain text such as a script. textless names the types of a tool result's
@@ -321,7 +350,8 @@ func (ids idFilter) matches(names ...string) bool {
 // structured input, Pattern matches one decoded name or scalar at a time. Args
 // selects the calls that satisfy every filter in it. Raw matches
 // Pattern against undecoded transcript lines and ignores the structural
-// criteria. ScriptCalls also considers the commands and MCP calls a Codex
+// criteria. Roles selects events of any listed role; an empty slice selects
+// every role. ScriptCalls also considers the commands and MCP calls a Codex
 // script ran without failing.
 type SearchQuery struct {
 	Args                []ArgFilter
@@ -331,7 +361,7 @@ type SearchQuery struct {
 	Sandbox             SandboxExecution
 	Pattern             *regexp.Regexp
 	Raw                 bool
-	Role                Role
+	Roles               []Role
 	ScriptCalls         bool
 	Tool                string
 
@@ -646,7 +676,7 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 			return Hit{}, false
 		}
 	}
-	if query.Role != "" && e.role != query.Role {
+	if !selectsRole(query.Roles, e.role) {
 		return Hit{}, false
 	}
 	if query.Tool != "" && !strings.EqualFold(e.tool, query.Tool) {

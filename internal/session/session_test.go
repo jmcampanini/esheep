@@ -486,7 +486,7 @@ func TestSearchUsesCodexUserMessageProvenance(t *testing.T) {
 	roots := fixtureRoots(t)
 	for _, pattern := range []string{"fix the flaky test", "modern visible prompt"} {
 		t.Run(pattern, func(t *testing.T) {
-			report := Search(context.Background(), roots, Filter{}, SearchQuery{Pattern: regexp.MustCompile(pattern), Role: RoleUser})
+			report := Search(context.Background(), roots, Filter{}, SearchQuery{Pattern: regexp.MustCompile(pattern), Roles: []Role{RoleUser}})
 
 			if len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != 1 || report.Sessions[0].Harness != HarnessCodex {
 				t.Fatalf("sessions = %+v, want one Codex user hit", report.Sessions)
