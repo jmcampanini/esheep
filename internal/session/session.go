@@ -513,7 +513,7 @@ type scanResult struct {
 func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 	var result scanResult
 	capture := query.CaptureText
-	if capture != nil && capture.After != (Cursor{}) && capture.After.reached(entry.session) {
+	if capture != nil && capture.After.reached(entry.session) {
 		capture = nil
 	}
 	if query.Raw {
@@ -534,12 +534,12 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 		if !ok {
 			return true
 		}
-		if filter.hasPeriod() && !e.timestamp.IsZero() && !filter.contains(e.timestamp) {
+		undated := filter.hasPeriod() && e.timestamp.IsZero()
+		if filter.hasPeriod() && !undated && !filter.contains(e.timestamp) {
 			return true
 		}
 		hit.position = position
-		if capture != nil && (!filter.hasPeriod() || !e.timestamp.IsZero()) &&
-			pending.mayMatch(&hit, query, entry.session.Harness, len(result.hits)) {
+		if capture != nil && !undated && pending.mayMatch(&hit, query, entry.session.Harness, len(result.hits)) {
 			hit.setText(e.text, capture.MaxBytes)
 		}
 		result.hits = append(result.hits, hit)
@@ -583,7 +583,10 @@ func matchRawLine(line int, data []byte, pattern *regexp.Regexp) (Hit, string, b
 }
 
 func (q SearchQuery) matchesSandbox(s *Sandbox) bool {
-	return (q.Sandbox == "" || (s != nil && s.Execution == q.Sandbox)) && q.matchesEscalation(s)
+	if q.Sandbox != "" && (s == nil || s.Execution != q.Sandbox) {
+		return false
+	}
+	return q.matchesEscalation(s)
 }
 
 func (q SearchQuery) matchesEscalation(s *Sandbox) bool {
