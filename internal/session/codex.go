@@ -132,7 +132,7 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 			return true
 		}
 		var envelope codexEnvelope
-		if json.Unmarshal(data, &envelope) != nil {
+		if decodeRecord(data, &envelope) != nil {
 			return line != 1 || ids.matches(entry.ID)
 		}
 		if line > 1 {
@@ -140,7 +140,7 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 				var context struct {
 					WorkspaceRoots []string `json:"workspace_roots"`
 				}
-				if json.Unmarshal(envelope.Payload, &context) == nil {
+				if decodeRecord(envelope.Payload, &context) == nil {
 					entry.Projects = projectPaths(append(entry.Projects, context.WorkspaceRoots...)...)
 				}
 			}
@@ -159,7 +159,7 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 			ID        string `json:"id"`
 			Timestamp string `json:"timestamp"`
 		}
-		if json.Unmarshal(envelope.Payload, &payload) != nil {
+		if decodeRecord(envelope.Payload, &payload) != nil {
 			return ids.matches(entry.ID)
 		}
 		var originator string
@@ -205,7 +205,7 @@ func (a codexAdapter) scan(path string, visit func(event) bool) (int, error) {
 	decoder := newCodexDecoder(a.scriptCalls)
 	err := forEachLine(path, func(line int, data []byte) bool {
 		var envelope codexEnvelope
-		if json.Unmarshal(data, &envelope) != nil {
+		if decodeRecord(data, &envelope) != nil {
 			malformed++
 			return true
 		}
@@ -281,13 +281,13 @@ func (d *codexDecoder) codexResponseEvents(raw json.RawMessage, base event, visi
 		Metadata struct {
 			ContentItemKinds []string `json:"content_item_kinds"`
 		} `json:"internal_chat_message_metadata_passthrough"`
-		Input  string          `json:"input"`
-		Name   string          `json:"name"`
-		Output json.RawMessage `json:"output"`
-		Role   string          `json:"role"`
-		Type   string          `json:"type"`
+		Input  string                  `json:"input"`
+		Name   string                  `json:"name"`
+		Output textOrBlocks[textBlock] `json:"output"`
+		Role   string                  `json:"role"`
+		Type   string                  `json:"type"`
 	}
-	if json.Unmarshal(raw, &payload) != nil {
+	if decodeRecord(raw, &payload) != nil {
 		return false, true
 	}
 	switch payload.Type {
@@ -356,7 +356,7 @@ func (d *codexDecoder) codexEventMessage(raw json.RawMessage, base event, visit 
 		StartedAtMS int64           `json:"started_at_ms"`
 		Type        string          `json:"type"`
 	}
-	if json.Unmarshal(raw, &payload) != nil {
+	if decodeRecord(raw, &payload) != nil {
 		return true
 	}
 	switch payload.Type {
@@ -395,7 +395,7 @@ type codexItem struct {
 	} `json:"error"`
 	ID     string `json:"id"`
 	Result struct {
-		Content json.RawMessage `json:"content"`
+		Content textOrBlocks[textBlock] `json:"content"`
 	} `json:"result"`
 	Status string `json:"status"`
 	Tool   string `json:"tool"`
