@@ -148,15 +148,14 @@ func (m *claudeMessage) assistantItems(data []byte) []claudeContentItem {
 		return m.Content.blocks
 	}
 	var envelope struct {
-		Message json.RawMessage `json:"message"`
+		Message messageField[struct {
+			Content []claudeContentItem `json:"content"`
+		}] `json:"message"`
 	}
-	var merged struct {
-		Content []claudeContentItem `json:"content"`
-	}
-	if decodeRecord(data, &envelope) != nil || decodeRecord(envelope.Message, &merged) != nil {
+	if decodeRecord(data, &envelope) != nil {
 		return nil
 	}
-	return merged.Content
+	return envelope.Message.value.Content
 }
 
 type claudeContentItem struct {

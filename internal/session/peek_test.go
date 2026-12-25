@@ -133,13 +133,14 @@ func TestPeekClaudeRepeatedFields(t *testing.T) {
 		`{"message":{"content":[{"type":"text","text":"first"}],"CONTENT":[{"text":"merged"}]},"type":"assistant"}`,
 		`{"type":"assistant","message":{"content":42,"content":[{"type":"text","text":"invalid array"}]}}`,
 		`{"type":"user","message":{"content":42,"content":[{"type":"tool_result","content":"discarded","content":[{"text":"last"}]}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"stale"}]},"message":{"content":[{"type":"text"}],"content":[{"type":"text"},{"type":"text","text":"latest"}]}}`,
 	)
 
-	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 5}}})
+	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 6}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Diagnostics) != 0 || !slices.Equal(eventTexts(report.Events), []string{"merged", "last"}) {
+	if len(report.Diagnostics) != 0 || !slices.Equal(eventTexts(report.Events), []string{"merged", "last", "latest"}) {
 		t.Fatalf("events = %+v, diagnostics = %+v", report.Events, report.Diagnostics)
 	}
 }

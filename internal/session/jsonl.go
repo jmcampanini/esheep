@@ -240,6 +240,9 @@ type textBlock struct {
 	Type string  `json:"type"`
 }
 
+// flattenText extracts human-readable text from content that is either a
+// JSON string or an array of content blocks carrying "text" fields. It also
+// returns the distinct types of the blocks that carry no text field.
 func flattenText(content textOrBlocks[textBlock]) (string, []string) {
 	if len(content.blocks) == 0 {
 		return content.text, nil
