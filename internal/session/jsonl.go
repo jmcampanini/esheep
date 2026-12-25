@@ -78,8 +78,6 @@ func readLines(input io.Reader, visit func(int, []byte) bool) error {
 	for line := 1; ; line++ {
 		data, err := reader.ReadSlice('\n')
 		var chunks [][]byte
-		// Two fragments fit in scratch. Join larger lines once so an outlier
-		// never grows the buffer retained for later lines.
 		for err == bufio.ErrBufferFull { //nolint:errorlint // A wrapped error is an input failure.
 			if scratch == nil {
 				scratch = make([]byte, 0, 2*reader.Size())
