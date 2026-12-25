@@ -28,9 +28,8 @@ func isZstdTranscript(path string) bool {
 
 // forEachLine streams a transcript file line by line, calling visit with
 // 1-based line numbers until it returns false or the file ends. Lines can be
-// arbitrarily long; the trailing newline is trimmed. A Zstandard-compressed
-// transcript is decompressed while streaming, so line numbers address the
-// decompressed content and memory stays bounded by the frame's window.
+// arbitrarily long; the trailing newline is trimmed. The bytes are valid only
+// during the call to visit. Zstandard line numbers address decompressed content.
 func forEachLine(path string, visit func(line int, data []byte) bool) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -75,14 +74,30 @@ func readZstdLines(file io.Reader, size int64, visit func(int, []byte) bool) err
 
 func readLines(input io.Reader, visit func(int, []byte) bool) error {
 	reader := bufio.NewReaderSize(input, 64*1024)
-	line := 0
-	for {
-		data, err := reader.ReadBytes('\n')
-		if len(data) > 0 {
-			line++
-			if !visit(line, bytes.TrimRight(data, "\r\n")) {
-				return nil
+	var scratch []byte
+	for line := 1; ; line++ {
+		data, err := reader.ReadSlice('\n')
+		var chunks [][]byte
+		for err == bufio.ErrBufferFull { //nolint:errorlint // A wrapped error is an input failure.
+			if scratch == nil {
+				scratch = make([]byte, 0, 2*reader.Size())
 			}
+			scratch = append(scratch, data...)
+			if len(scratch) == cap(scratch) {
+				chunks = append(chunks, scratch)
+				scratch = nil
+			}
+			data, err = reader.ReadSlice('\n')
+		}
+		if len(scratch) > 0 {
+			data = append(scratch, data...)
+			scratch = scratch[:0]
+		}
+		if len(chunks) > 0 {
+			data = bytes.Join(append(chunks, data), nil)
+		}
+		if len(data) > 0 && !visit(line, slices.Clip(bytes.TrimRight(data, "\r\n"))) {
+			return nil
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
