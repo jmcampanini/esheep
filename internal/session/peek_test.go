@@ -70,6 +70,81 @@ func TestPeekReturnsCompleteTextOfEveryEvent(t *testing.T) {
 	}
 }
 
+func TestPeekKeepsClaudeToolEventsAcrossBufferRefills(t *testing.T) {
+	root := t.TempDir()
+	first := strings.Repeat("a", 80*1024)
+	second := strings.Repeat("b", 80*1024)
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"call","name":"Read","input":{"path":"one"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":[{"type":"image"},{"text":"`+first+`"}]}]}}`,
+		`{"type":"user","message":{"content":"`+second+`"}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"done"}]}}`,
+	)
+
+	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 4}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(eventTexts(report.Events), []string{`{"path":"one"}`, first, second, "done"}) {
+		t.Fatal("decoded tool input or message text changed after reading later lines")
+	}
+	if got := report.Events[1].OmittedContent; !slices.Equal(got, []string{"image"}) {
+		t.Errorf("omitted content = %q, want image", got)
+	}
+	if result := report.Events[3]; result.CallID != "call" || result.Tool != "Read" {
+		t.Errorf("last result = %+v, want the call from the first line", result)
+	}
+}
+
+func TestPeekClaudeMalformedContent(t *testing.T) {
+	root := t.TempDir()
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+		`{"type":"user","timestamp":42,"message":{"content":"bad envelope"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash"},{"type":"text","text":false}]}}`,
+		`{"type":"user","message":{"content":[{"type":"text","text":"discard this too"},42]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","content":[{"text":"partial"},{"text":{"nested":[]}}],"is_error":true,"tool_use_id":"a"},{"type":"text","text":"after"}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"image"},{"text":null,"type":"image"},{"text":"one"},{"type":"file","text":""},{"type":"audio"},{"text":"two"}]}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","content":[{"text":42},]}]}}`,
+	)
+
+	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 6}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Diagnostics) != 1 || report.Diagnostics[0].Message != "skipped 2 unparseable lines" {
+		t.Fatalf("diagnostics = %+v, want only the bad envelope and invalid JSON", report.Diagnostics)
+	}
+	if got := eventTexts(report.Events); !slices.Equal(got, []string{"", "after", "one\ntwo"}) {
+		t.Fatalf("texts = %q", got)
+	}
+	if result := report.Events[0]; result.Kind != KindToolResult || !result.Error || result.CallID != "a" || result.Tool != "" {
+		t.Errorf("result = %+v, want failed result without a call from the discarded message", result)
+	}
+	if got := report.Events[2].OmittedContent; !slices.Equal(got, []string{"image", "audio"}) {
+		t.Errorf("omitted content = %q", got)
+	}
+}
+
+func TestPeekClaudeRepeatedFields(t *testing.T) {
+	root := t.TempDir()
+	writeTranscript(t, filepath.Join(root, "session.jsonl"), time.Now(),
+		`{"type":"user","message":{"content":"discarded"},"message":{}}`,
+		`{"type":"user","message":{"content":[{"type":"text","text":"first"}],"content":[{"text":"no type"}]}}`,
+		`{"message":{"content":[{"type":"text","text":"first"}],"CONTENT":[{"text":"merged"}]},"type":"assistant"}`,
+		`{"type":"assistant","message":{"content":42,"content":[{"type":"text","text":"invalid array"}]}}`,
+		`{"type":"user","message":{"content":42,"content":[{"type":"tool_result","content":"discarded","content":[{"text":"last"}]}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"stale"}]},"message":{"content":[{"type":"text"}],"content":[{"type":"text"},{"type":"text","text":"latest"}]}}`,
+	)
+
+	report, err := Peek(t.Context(), Roots{Claude: root}, PeekQuery{ID: "session", Lines: []LineRange{{1, 6}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Diagnostics) != 0 || !slices.Equal(eventTexts(report.Events), []string{"merged", "last", "latest"}) {
+		t.Fatalf("events = %+v, diagnostics = %+v", report.Events, report.Diagnostics)
+	}
+}
+
 func TestPeekSelectsLinesWithEventContext(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "-proj", "session.jsonl")
@@ -272,10 +347,12 @@ func TestPeekNamesToolResultContentWithoutText(t *testing.T) {
 	writeTranscript(t, filepath.Join(roots.CodexSessions, "rollout-2026-08-25T09-00-00-33333333-dddd-eeee-ffff-444444444444.jsonl"), time.Now(),
 		`{"type":"session_meta","payload":{"id":"33333333-dddd-eeee-ffff-444444444444"}}`,
 		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c","output":[{"type":"input_text","text":"Script completed"},{"type":"input_image","image_url":"data:"}]}}`,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":[{"type":"image"},{"text":false}]}}`,
 	)
 	writeTranscript(t, filepath.Join(roots.Pi, "--proj--", "session.jsonl"), time.Now(),
 		`{"type":"session","id":"pi-session"}`,
 		`{"type":"message","message":{"role":"toolResult","toolCallId":"d","toolName":"read","content":[{"type":"image","data":"","mimeType":"image/png"}]}}`,
+		`{"type":"message","message":{"role":"toolResult","toolCallId":"d","content":[{"type":"image"},{"text":false}]}}`,
 	)
 
 	for _, test := range []struct {
@@ -284,13 +361,16 @@ func TestPeekNamesToolResultContentWithoutText(t *testing.T) {
 		texts   []string
 	}{
 		{id: "session", texts: []string{"caption", ""}, omitted: [][]string{{"tool_reference", "image"}, nil}},
-		{id: "33333333-dddd-eeee-ffff-444444444444", texts: []string{"Script completed"}, omitted: [][]string{{"input_image"}}},
+		{id: "33333333-dddd-eeee-ffff-444444444444", texts: []string{"Script completed", ""}, omitted: [][]string{{"input_image"}, nil}},
 		{id: "pi-session", texts: []string{""}, omitted: [][]string{{"image"}}},
 	} {
-		report, err := Peek(context.Background(), roots, PeekQuery{ID: test.id, Lines: []LineRange{{1, 2}}})
+		report, err := Peek(context.Background(), roots, PeekQuery{ID: test.id, Lines: []LineRange{{1, 3}}})
 
 		if err != nil {
 			t.Fatalf("Peek(%q) error = %v", test.id, err)
+		}
+		if len(report.Diagnostics) != 0 {
+			t.Errorf("Peek(%q) diagnostics = %+v, want no malformed lines", test.id, report.Diagnostics)
 		}
 		if got := eventTexts(report.Events); !slices.Equal(got, test.texts) {
 			t.Fatalf("Peek(%q) texts = %q, want %q", test.id, got, test.texts)
