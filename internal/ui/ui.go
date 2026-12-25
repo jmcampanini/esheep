@@ -3,7 +3,10 @@
 package ui
 
 import (
+	"cmp"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -13,7 +16,6 @@ import (
 	"unicode"
 
 	"charm.land/lipgloss/v2"
-	"charm.land/lipgloss/v2/table"
 	"github.com/jmcampanini/esheep/internal/session"
 )
 
@@ -249,7 +251,8 @@ func plural(count int, singular, many string) string {
 	return many
 }
 
-// WriteSessionSearchJSON writes one complete search JSON document.
+// WriteSessionSearchJSON streams one JSON document. Encoding errors leave
+// the writer untouched. A write failure can leave a partial document.
 func WriteSessionSearchJSON(writer io.Writer, report session.SearchReport) error {
 	if report.Sessions == nil {
 		report.Sessions = []session.Match{}
@@ -257,7 +260,34 @@ func WriteSessionSearchJSON(writer io.Writer, report session.SearchReport) error
 	if report.Sources == nil {
 		report.Sources = []session.Source{}
 	}
-	return writeJSON(writer, report)
+
+	options := []jsonv2.Options{json.DefaultOptionsV1(), jsontext.EscapeForHTML(false)}
+	if isTerminal(writer) {
+		options = append(options, jsontext.WithIndent("  "))
+	}
+	skipStringContents := jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, _ string) error {
+		return enc.WriteToken(jsontext.String(""))
+	})
+	encoder := jsontext.NewEncoder(io.Discard, options...)
+	if err := jsonv2.MarshalEncode(encoder, &report, jsonv2.WithMarshalers(skipStringContents)); err != nil {
+		return err
+	}
+
+	output := searchJSONOutput{writer: writer}
+	encoder.Reset(&output, options...)
+	err := jsonv2.MarshalEncode(encoder, &report)
+	return cmp.Or(output.writeErr, err)
+}
+
+type searchJSONOutput struct {
+	writer   io.Writer
+	writeErr error
+}
+
+func (w *searchJSONOutput) Write(p []byte) (int, error) {
+	n, err := w.writer.Write(p)
+	w.writeErr = err
+	return n, err
 }
 
 // WriteSessionDiagnostics writes actionable human session diagnostics.
@@ -350,32 +380,39 @@ func dashIfEmpty(value string) string {
 }
 
 func writeTable(writer io.Writer, headers []string, rows [][]string, color bool) error {
-	tabular := table.New().
-		Headers(headers...).
-		Rows(rows...).
-		Border(lipgloss.HiddenBorder()).
-		BorderBottom(false).
-		BorderColumn(false).
-		BorderHeader(false).
-		BorderLeft(false).
-		BorderRight(false).
-		BorderRow(false).
-		BorderTop(false).
-		StyleFunc(func(row, _ int) lipgloss.Style {
-			style := lipgloss.NewStyle().Padding(0, 1)
-			if color && row == table.HeaderRow {
-				return style.Bold(true).Foreground(lipgloss.Color("63"))
+	lines := append([][]string{headers}, rows...)
+	widths := make([]int, len(headers)-1)
+	for _, line := range lines {
+		for column := range widths {
+			widths[column] = max(widths[column], lipgloss.Width(line[column]))
+		}
+	}
+
+	header := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
+	var output strings.Builder
+	for row, line := range lines {
+		output.WriteByte(' ')
+		for column, cell := range line {
+			if color && row == 0 {
+				cell = header.Render(cell)
 			}
-			return style
-		})
-	_, err := fmt.Fprintln(writer, tabular.Render())
+			output.WriteString(cell)
+			if column < len(widths) {
+				output.WriteString(strings.Repeat(" ", widths[column]-lipgloss.Width(cell)+2))
+			}
+		}
+		output.WriteByte('\n')
+	}
+	_, err := io.WriteString(writer, output.String())
 	return err
 }
 
 func writeJSON(writer io.Writer, value any) error {
 	encoder := json.NewEncoder(writer)
 	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
+	if isTerminal(writer) {
+		encoder.SetIndent("", "  ")
+	}
 	return encoder.Encode(value)
 }
 

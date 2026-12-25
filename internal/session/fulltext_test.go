@@ -142,6 +142,7 @@ func TestReadTextMatchesEachHitAgainWhereTheSearchFoundIt(t *testing.T) {
 		{name: "shorter text than the old match offset", pattern: "needle", original: late, rewritten: []string{claudeUserLine(t, "short")}},
 		{name: "raw line that no longer matches", raw: true, pattern: "needle", original: late, rewritten: []string{progress}},
 		{name: "text that still matches", pattern: "needle", original: "the needle", rewritten: []string{claudeUserLine(t, "a needle, moved")}, text: "a needle, moved"},
+		{name: "different folded spelling", pattern: "(?i)key|lock", original: late + " lock", rewritten: []string{claudeUserLine(t, "a new Key")}, text: "a new Key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()

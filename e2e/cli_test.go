@@ -458,7 +458,7 @@ func TestSessionsWorkflow(t *testing.T) {
 
 	failures := runEsheep(t, environment, "sessions", "search", "--json", "--errors")
 	assertSuccessWithDiagnostics(t, failures, "root-missing")
-	if got := strings.Count(failures.stdout, `"error": true`); got != 2 {
+	if got := strings.Count(failures.stdout, `"error":true`); got != 2 {
 		t.Fatalf("error search hits = %d, want 2\n%s", got, failures.stdout)
 	}
 
@@ -553,6 +553,23 @@ func writeSessionTranscript(t *testing.T, path string, lines ...string) {
 	}
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSearchAllCapsTextPerHit(t *testing.T) {
+	home := filepath.Join(workDir, "search-all")
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	long := `{"type":"user","message":{"role":"user","content":"hé!"}}`
+	short := `{"type":"user","message":{"role":"user","content":"a!"}}`
+	writeSessionTranscript(t, filepath.Join(home, ".claude", "projects", "project", "sample.jsonl"),
+		long, long, long, long, long, short)
+
+	result := runEsheep(t, env, "sessions", "search", "!", "--harness", "claude", "--all", "--full-text", "--max-bytes", "2")
+	assertSuccess(t, result)
+	if !strings.Contains(result.stdout, "Matched 1 session and 6 hits; showing 1 session and 6 hits.") ||
+		strings.Count(result.stdout, "\n    h\n    (text cut: 1 of 4 bytes shown)\n") != 5 ||
+		!strings.HasSuffix(result.stdout, "\n    a!\n") {
+		t.Fatalf("search = %q, want five hits cut before é and the sixth hit whole", result.stdout)
 	}
 }
 

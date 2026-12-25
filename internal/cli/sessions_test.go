@@ -460,7 +460,7 @@ func TestSessionsListIncompleteExitsNonzero(t *testing.T) {
 	if want := "esheep: session inventory is incomplete\n"; stderr != want {
 		t.Fatalf("json stderr = %q, want %q", stderr, want)
 	}
-	if !strings.Contains(stdout, `"complete": false`) {
+	if !strings.Contains(stdout, `"complete":false`) {
 		t.Fatalf("json stdout = %q, want complete false", stdout)
 	}
 }
@@ -573,7 +573,7 @@ func TestSessionsPeekIncompleteKeepsEventsAndExitsNonzero(t *testing.T) {
 
 	code, stdout, stderr := runCommandWithOperations(t, sessionLoader(t), operations, "sessions", "peek", "--id", "abc", "--line", "1", "--json")
 
-	if code != 1 || !strings.Contains(stdout, `"complete": false`) || !strings.Contains(stdout, `"text": "readable"`) {
+	if code != 1 || !strings.Contains(stdout, `"complete":false`) || !strings.Contains(stdout, `"text":"readable"`) {
 		t.Errorf("exit = %d, stdout = %q; want exit 1 with the incomplete report's events", code, stdout)
 	}
 	if want := "esheep: session peek is incomplete\n"; stderr != want {
