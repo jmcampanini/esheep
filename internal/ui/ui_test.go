@@ -2,6 +2,8 @@ package ui
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -275,6 +277,100 @@ func TestJSONWritersEmitCompactDocumentsOffTerminal(t *testing.T) {
 				t.Errorf("JSON = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestSearchJSONPreservesRawTextAndEvidenceOrder(t *testing.T) {
+	t.Parallel()
+	report := session.SearchReport{Sessions: []session.Match{{
+		Session: session.Session{Origin: session.Origin{Evidence: map[string]string{"z": "last", "a": "first"}}},
+		Hits: []session.Hit{{
+			Kind:      session.KindRaw,
+			Text:      "<&>\xff\x00\n\"\u2028\u2029",
+			Timestamp: time.Time{}.In(time.FixedZone("", 24*60*60)),
+		}},
+	}}}
+	var output bytes.Buffer
+	if err := WriteSessionSearchJSON(&output, report); err != nil {
+		t.Fatal(err)
+	}
+	const document = `{"complete":false,"has_more":false,"matched_hits":0,"matched_sessions":0,"next_cursor":null,` +
+		`"period":{"since":null,"until":null},"remaining_sessions":0,"sessions":[` +
+		`{"archived":false,"harness":"","id":"","modified_at":"0001-01-01T00:00:00Z",` +
+		`"origin":{"evidence":{"a":"first","z":"last"},"kind":""},"path":"","projects":null,"subagent":false,` +
+		`"hits":[{"excerpt":"","kind":"raw","line":0,"origin":{"kind":""},"role":"","text":"<&>�\u0000\n\"\u2028\u2029"}],` +
+		`"matched_hits":0,"omitted_hits":0}],"sources":[]}`
+	if got, want := output.String(), document+"\n"; got != want {
+		t.Errorf("JSON = %q, want %q", got, want)
+	}
+}
+
+func TestSearchJSONRejectsInvalidTimesBeforeWriting(t *testing.T) {
+	t.Parallel()
+	year := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	zone := time.Date(2026, 1, 1, 0, 0, 0, 0, time.FixedZone("", 24*60*60))
+	const yearError = "json: error calling MarshalJSON for type *time.Time: year outside of range [0,9999]"
+	const zoneError = "json: error calling MarshalJSON for type *time.Time: timezone hour outside of range [0,23]"
+	for _, test := range []struct {
+		name   string
+		period session.Period
+		last   session.Match
+		want   string
+	}{
+		{name: "since", period: session.Period{Since: &year}, want: yearError},
+		{name: "until", period: session.Period{Until: &zone}, want: zoneError},
+		{name: "modified", last: session.Match{Session: session.Session{ModifiedAt: year}}, want: yearError},
+		{name: "started", last: session.Match{Session: session.Session{StartedAt: zone}}, want: zoneError},
+		{name: "hit", last: session.Match{Hits: []session.Hit{{}, {Timestamp: year}}}, want: yearError},
+		{name: "first invalid hit", last: session.Match{Hits: []session.Hit{{Timestamp: zone}, {Timestamp: year}}}, want: zoneError},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			report := session.SearchReport{Period: test.period, Sessions: []session.Match{
+				{Hits: []session.Hit{{Text: strings.Repeat("x", 128<<10)}}},
+				test.last,
+			}}
+			var output bytes.Buffer
+			err := WriteSessionSearchJSON(&output, report)
+			if err == nil || err.Error() != test.want || output.Len() != 0 {
+				t.Fatalf("wrote %d bytes, error = %v, want no output and %q", output.Len(), err, test.want)
+			}
+		})
+	}
+}
+
+type searchJSONSink struct {
+	writes int
+	failAt int
+}
+
+func (w *searchJSONSink) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes == w.failAt {
+		return len(p) / 2, io.ErrClosedPipe
+	}
+	return len(p), nil
+}
+
+func TestSearchJSONStreamsLargeSessionsAndStopsOnWriteError(t *testing.T) {
+	t.Parallel()
+	hits := make([]session.Hit, 256)
+	for i := range hits {
+		hits[i] = session.Hit{Line: i + 1, Text: strings.Repeat("a", i), Timestamp: time.Unix(int64(i), 0).UTC()}
+	}
+	report := session.SearchReport{Sessions: []session.Match{{Hits: hits}}}
+	var output searchJSONSink
+	if err := WriteSessionSearchJSON(&output, report); err != nil {
+		t.Fatal(err)
+	}
+	if output.writes < 2 {
+		t.Fatal("large session was buffered in full")
+	}
+	for i := 1; i <= output.writes; i++ {
+		sink := searchJSONSink{failAt: i}
+		err := WriteSessionSearchJSON(&sink, report)
+		if !errors.Is(err, io.ErrClosedPipe) || err.Error() != io.ErrClosedPipe.Error() || sink.writes != i {
+			t.Errorf("failure on write %d: got %d writes and %v, want the original output error", i, sink.writes, err)
+		}
 	}
 }
 

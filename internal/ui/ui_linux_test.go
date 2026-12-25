@@ -40,4 +40,27 @@ func TestSessionJSONStaysIndentedOnTerminalWithoutColor(t *testing.T) {
 	if got := output.String(); got != want {
 		t.Errorf("JSON = %q, want %q", got, want)
 	}
+
+	output.Reset()
+	if err := WriteSessionSearchJSON(output, session.SearchReport{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	const wantSearch = `{
+  "complete": true,
+  "has_more": false,
+  "matched_hits": 0,
+  "matched_sessions": 0,
+  "next_cursor": null,
+  "period": {
+    "since": null,
+    "until": null
+  },
+  "remaining_sessions": 0,
+  "sessions": [],
+  "sources": []
+}
+`
+	if got := output.String(); got != wantSearch {
+		t.Errorf("search JSON = %q, want %q", got, wantSearch)
+	}
 }
