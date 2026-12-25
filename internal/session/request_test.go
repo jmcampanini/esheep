@@ -68,6 +68,7 @@ func TestRequestResolveRejectsInvalidRequests(t *testing.T) {
 		{name: "unknown archive state", filter: RequestFilter{ArchiveState: "old"}, list: true, want: "unknown archive state"},
 		{name: "unknown harness", filter: RequestFilter{ArchiveState: "all", Harnesses: []string{"emacs"}}, list: true, want: "unknown harness"},
 		{name: "empty ID", filter: RequestFilter{ArchiveState: "all", IDs: []string{"one", ""}}, list: true, want: "--id must not contain empty IDs"},
+		{name: "empty excluded ID", filter: RequestFilter{ArchiveState: "all", ExcludeIDs: []string{"one", ""}}, list: true, want: "--exclude-id must not contain empty IDs"},
 		{name: "search without criteria", filter: RequestFilter{ArchiveState: "all"}, want: "search requires a pattern, --tool, --errors, --sandbox, or --escalation-requested"},
 		{name: "unknown role", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "x", Role: "system"}, want: "unknown role"},
 		{name: "bad pattern", filter: RequestFilter{ArchiveState: "all"}, query: RequestQuery{Pattern: "(unclosed"}, want: "invalid pattern"},

@@ -167,13 +167,16 @@ func affectsCompleteness(code string) bool {
 	return code == codeRootUnusable || code == codeTranscriptRead || code == codeMetadataRead || code == codeWalk
 }
 
-// ListReport is the historical session inventory. Its JSON form omits
-// Diagnostics, which commands print on stderr.
+// ListReport is the historical session inventory. MatchedSessions counts every
+// session the filter selected; OmittedSessions counts those Limit left out.
+// Its JSON form omits Diagnostics, which commands print on stderr.
 type ListReport struct {
-	Complete    bool         `json:"complete"`
-	Diagnostics []Diagnostic `json:"-"`
-	Period      Period       `json:"period"`
-	Sessions    []Session    `json:"sessions"`
+	Complete        bool         `json:"complete"`
+	Diagnostics     []Diagnostic `json:"-"`
+	MatchedSessions int          `json:"matched_sessions"`
+	OmittedSessions int          `json:"omitted_sessions"`
+	Period          Period       `json:"period"`
+	Sessions        []Session    `json:"sessions"`
 }
 
 // SearchReport contains the sessions whose transcripts matched a query.
@@ -261,7 +264,9 @@ type Period struct {
 // Filter selects every main session; subagents require IncludeSubagents.
 type Filter struct {
 	ArchiveState ArchiveState
-	Harnesses    []Harness
+	// ExcludeIDs removes the sessions IDs would select, and wins over IDs.
+	ExcludeIDs []string
+	Harnesses  []Harness
 	// IDs selects any exact, case-sensitive ID; Cowork also accepts its local_ component.
 	// An empty slice leaves IDs unrestricted.
 	IDs              []string
@@ -290,10 +295,19 @@ func (f Filter) period() Period {
 	return period
 }
 
-type idFilter []string
+func (f Filter) ids() idFilter {
+	return idFilter{exclude: f.ExcludeIDs, include: f.IDs}
+}
 
-func (ids idFilter) matches(id string) bool {
-	return len(ids) == 0 || slices.Contains(ids, id)
+type idFilter struct {
+	exclude []string
+	include []string
+}
+
+// matches takes every ID that names one session.
+func (ids idFilter) matches(names ...string) bool {
+	named := func(id string) bool { return slices.Contains(names, id) }
+	return !slices.ContainsFunc(ids.exclude, named) && (len(ids.include) == 0 || slices.ContainsFunc(ids.include, named))
 }
 
 // SearchQuery selects events within a session transcript. A nil Pattern
@@ -315,9 +329,16 @@ type SearchQuery struct {
 	prefixes *prefixFilter
 }
 
+// dateTimeForm is the date-time syntax ParseSince accepts, which is stricter
+// than the layouts time.Parse reads: two-digit fields, a period before at
+// most nine fractional digits, and an offset within a day.
+var dateTimeForm = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?)?$`)
+
 // ParseSince interprets a lower bound as a day count
-// ("7d"), a Go duration ("36h") subtracted from now, or a local calendar
-// date ("2026-08-01").
+// ("7d"), a Go duration ("36h") subtracted from now, a local calendar date
+// ("2026-08-01"), an RFC 3339 instant ("2026-08-01T15:04:05Z"), or a date-time
+// without an offset in now's location ("2026-08-01T15:04:05" or
+// "2026-08-01T15:04").
 func ParseSince(value string, now time.Time) (time.Time, error) {
 	if days, ok := strings.CutSuffix(value, "d"); ok {
 		if n, err := time.ParseDuration(days + "h"); err == nil && !strings.ContainsAny(days, ".-") {
@@ -333,7 +354,17 @@ func ParseSince(value string, now time.Time) (time.Time, error) {
 	if date, err := time.ParseInLocation("2006-01-02", value, now.Location()); err == nil {
 		return date, nil
 	}
-	return time.Time{}, fmt.Errorf("session: time %q is not a day count (7d), duration (36h), or date (2026-01-02)", value)
+	if dateTimeForm.MatchString(value) {
+		if instant, err := time.Parse(time.RFC3339, value); err == nil {
+			return instant, nil
+		}
+		for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04"} {
+			if local, err := time.ParseInLocation(layout, value, now.Location()); err == nil {
+				return local, nil
+			}
+		}
+	}
+	return time.Time{}, fmt.Errorf("session: time %q is not a day count (7d), duration (36h), local date (2026-01-02), local date-time (2026-01-02T15:04:05), or RFC 3339 instant (2026-01-02T15:04:05Z)", value)
 }
 
 // ParseUntil interprets an upper bound like ParseSince, but includes the
@@ -393,6 +424,7 @@ func List(ctx context.Context, roots Roots, filter Filter) ListReport {
 		for _, entry := range sessions {
 			report.Sessions = append(report.Sessions, entry.session)
 		}
+		report.MatchedSessions = len(report.Sessions)
 		return report
 	}
 	results := parallelMap(ctx, sessions, func(entry located) periodScan {
@@ -422,6 +454,7 @@ func List(ctx context.Context, roots Roots, filter Filter) ListReport {
 			})
 		}
 	}
+	report.MatchedSessions = len(report.Sessions)
 	if ctx.Err() != nil {
 		report.Complete = false
 	}
@@ -699,7 +732,7 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 		}
 
 		metas := parallelMap(ctx, kept, func(t transcript) describedSession {
-			meta := root.adapter.meta(t, filter.IDs)
+			meta := root.adapter.meta(t, filter.ids())
 			if meta.eligible && meta.err == nil && meta.session.Origin.Kind == OriginUnknown {
 				meta.err = recognizeConvention(root.adapter, &meta.session)
 			}

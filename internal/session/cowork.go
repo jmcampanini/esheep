@@ -41,7 +41,7 @@ func (a coworkAdapter) meta(t transcript, ids idFilter) describedSession {
 	if err != nil {
 		return meta
 	}
-	if !ids.matches(meta.session.ID) && !ids.matches(filepath.Base(filepath.Dir(t.path))) {
+	if !ids.matches(meta.session.ID, filepath.Base(filepath.Dir(t.path))) {
 		return meta
 	}
 

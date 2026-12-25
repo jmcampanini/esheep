@@ -19,8 +19,15 @@ import (
 	"github.com/jmcampanini/esheep/internal/session"
 )
 
-// WriteSessionList writes a human session inventory table.
+// WriteSessionList writes a human session inventory table, after a line
+// counting the sessions a limit left out, if any.
 func WriteSessionList(writer io.Writer, report session.ListReport, color bool) error {
+	if report.OmittedSessions > 0 {
+		if _, err := fmt.Fprintf(writer, "Showing %d of %d sessions; %d omitted by --limit.\n",
+			len(report.Sessions), report.MatchedSessions, report.OmittedSessions); err != nil {
+			return err
+		}
+	}
 	headers := []string{"HARNESS", "ID", "STARTED", "ARCHIVE STATE", "ORIGIN", "PROJECTS", "TITLE", "PATH"}
 	rows := make([][]string, 0, len(report.Sessions))
 	for _, entry := range report.Sessions {

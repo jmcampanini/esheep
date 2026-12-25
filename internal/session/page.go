@@ -72,6 +72,16 @@ func (c Cursor) reached(s Session) bool {
 	return sortTime.After(c.SortTime) || (sortTime.Equal(c.SortTime) && s.Path <= c.Path)
 }
 
+// Limit returns r with only its first limit sessions, counting the rest in
+// OmittedSessions. A zero limit keeps every session.
+func (r ListReport) Limit(limit int) ListReport {
+	if limit > 0 && limit < len(r.Sessions) {
+		r.Sessions = r.Sessions[:limit]
+	}
+	r.OmittedSessions = r.MatchedSessions - len(r.Sessions)
+	return r
+}
+
 // Paginate returns the page of r that p selects: the sessions after
 // p.After, up to p.Limit of them, each with its first p.HitLimit hits, or
 // its last under p.FromEnd.

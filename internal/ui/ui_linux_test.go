@@ -30,6 +30,8 @@ func TestSessionJSONStaysIndentedOnTerminalWithoutColor(t *testing.T) {
 
 	const want = `{
   "complete": true,
+  "matched_sessions": 0,
+  "omitted_sessions": 0,
   "period": {
     "since": null,
     "until": null
