@@ -147,18 +147,16 @@ func (m *claudeMessage) assistantItems(data []byte) []claudeContentItem {
 	if m.Content.occurrences <= 1 {
 		return m.Content.blocks
 	}
-	// Only repeated assistant content arrays merge their elements. Both
-	// message and user content use the last value of a repeated field.
 	var envelope struct {
 		Message json.RawMessage `json:"message"`
 	}
-	var message struct {
+	var merged struct {
 		Content []claudeContentItem `json:"content"`
 	}
-	if decodeRecord(data, &envelope) != nil || decodeRecord(envelope.Message, &message) != nil {
+	if decodeRecord(data, &envelope) != nil || decodeRecord(envelope.Message, &merged) != nil {
 		return nil
 	}
-	return message.Content
+	return merged.Content
 }
 
 type claudeContentItem struct {
@@ -177,8 +175,8 @@ type claudeContentItem struct {
 // blocks; isMeta marks injected text the human never wrote.
 func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, sandboxed json.RawMessage, base event, calls claudeCalls, visit func(event) bool) bool {
 	base.kind = KindMessage
-	if text := content.text; !isMeta && text != "" {
-		base.role, base.text = RoleUser, text
+	if !isMeta && content.text != "" {
+		base.role, base.text = RoleUser, content.text
 		return visit(base)
 	}
 	items := content.blocks
