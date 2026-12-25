@@ -54,32 +54,32 @@ func TestRequestedIDsWorkflow(t *testing.T) {
 		{
 			name: "list never saw the ID", args: []string{"list", "--id", "absent"},
 			want: requested{ID: "absent", Status: "not-found", Transcripts: []transcript{}},
-			line: "ID absent: not-found: no transcript under the searched roots carries this ID.\nMatched 0 of 0 searched sessions.\n",
+			line: "ID \"absent\": not-found: no transcript under the searched roots carries this ID.\nMatched 0 of 0 searched sessions.\n",
 		},
 		{
 			name: "search never saw the ID", args: []string{"search", "retry", "--id", "absent"},
 			want: requested{ID: "absent", Status: "not-found", Transcripts: []transcript{}},
-			line: "ID absent: not-found: no transcript under the searched roots carries this ID.\n",
+			line: "ID \"absent\": not-found: no transcript under the searched roots carries this ID.\n",
 		},
 		{
 			name: "list left out a subagent", args: []string{"list", "--id", "child"},
 			want: requested{ID: "child", Status: "excluded", Transcripts: []transcript{{"claude", child, "excluded", "subagent"}}},
-			line: "ID child: excluded: " + child + " is a subagent session (pass --subagents to include it).\n",
+			line: "ID \"child\": excluded: " + child + " is a subagent session (pass --subagents to include it).\n",
 		},
 		{
 			name: "search left out a subagent", args: []string{"search", "retry", "--id", "child"},
 			want: requested{ID: "child", Status: "excluded", Transcripts: []transcript{{"claude", child, "excluded", "subagent"}}},
-			line: "ID child: excluded: " + child + " is a subagent session (pass --subagents to include it).\n",
+			line: "ID \"child\": excluded: " + child + " is a subagent session (pass --subagents to include it).\n",
 		},
 		{
 			name: "list found no event in the period", args: []string{"list", "--id", "quiet", "--until", "2026-10-01"}, searched: 1,
 			want: requested{ID: "quiet", Status: "no-matching-events", Transcripts: []transcript{{"claude", quiet, "no-matching-events", ""}}},
-			line: "ID quiet: no-matching-events: " + quiet + " was searched and has no event in the period.\nMatched 0 of 1 searched session.\n",
+			line: "ID \"quiet\": no-matching-events: " + quiet + " was searched and has no event in the period.\nMatched 0 of 1 searched session.\n",
 		},
 		{
 			name: "search found no match", args: []string{"search", "retry", "--id", "quiet"}, searched: 1,
 			want: requested{ID: "quiet", Status: "no-matching-events", Transcripts: []transcript{{"claude", quiet, "no-matching-events", ""}}},
-			line: "Matched 0 of 1 searched session and 0 hits; showing 0 sessions and 0 hits.\nSources: claude 0.\nID quiet: no-matching-events: " + quiet + " was searched and has no matching event.\n",
+			line: "Matched 0 of 1 searched session and 0 hits; showing 0 sessions and 0 hits.\nSources: claude 0.\nID \"quiet\": no-matching-events: " + quiet + " was searched and has no matching event.\n",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestRequestedIDsWorkflow(t *testing.T) {
 			if want := []requested{{ID: "absent", Status: "unknown", Reason: "incomplete-scan", Transcripts: []transcript{}}}; !reflect.DeepEqual(ids, want) {
 				t.Errorf("%v requested_ids = %+v, want %+v", args, ids, want)
 			}
-			if want := "ID absent: unknown: not seen, but may exist because the scan is incomplete.\n"; !strings.Contains(text, want) {
+			if want := "ID \"absent\": unknown: not seen, but may exist because the scan is incomplete.\n"; !strings.Contains(text, want) {
 				t.Errorf("%v text = %q, want %q", args, text, want)
 			}
 		}

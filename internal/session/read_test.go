@@ -516,7 +516,7 @@ func TestReadSaysWhatTheScanSawOfAnIDItCannotRead(t *testing.T) {
 
 	writeFile(t, broken, time.Now(), []byte("damage"))
 	check("incomplete scan", ReadQuery{ID: "absent"}, `ID "absent" was not seen, but the scan was incomplete, so it may exist; the diagnostics name what could not be read`)
-	check("incomplete scan with a path", ReadQuery{ID: "absent", Path: broken}, "--path "+strconv.Quote(broken)+` is not a discovered transcript with ID "absent"; no discovered transcript has that ID`+incomplete)
+	check("incomplete scan with a path", ReadQuery{ID: "absent", Path: broken}, "the scan was incomplete, so it could not confirm that --path "+strconv.Quote(broken)+` has ID "absent"; the diagnostics name what could not be read`)
 }
 
 func TestReadIsIncompleteWhenATranscriptThatCouldCarryTheIDIsUnreadable(t *testing.T) {

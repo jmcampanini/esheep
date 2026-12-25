@@ -49,7 +49,7 @@ func WriteSessionList(writer io.Writer, report session.ListReport, color bool) e
 	if _, err := fmt.Fprintln(writer); err != nil {
 		return err
 	}
-	if err := writeUnmatchedIDs(writer, report.RequestedIDs, "has no event in the period"); err != nil {
+	if err := writeRequestedIDs(writer, report.RequestedIDs, "passed every filter", "has no event in the period"); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintf(writer, "Matched %d of %d searched %s.\n",
@@ -82,7 +82,7 @@ func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd b
 	if err := writeSearchSummary(writer, report); err != nil {
 		return err
 	}
-	if err := writeUnmatchedIDs(writer, report.RequestedIDs, "has no matching event"); err != nil {
+	if err := writeRequestedIDs(writer, report.RequestedIDs, "has a matching event", "has no matching event"); err != nil {
 		return err
 	}
 	for _, entry := range report.Sessions {
@@ -260,30 +260,30 @@ func writeSearchSummary(writer io.Writer, report session.SearchReport) error {
 	return nil
 }
 
-// writeUnmatchedIDs writes one line for each requested ID that did not match,
-// saying what the scan found instead. noEvents completes a sentence about a
-// transcript that was searched without a match.
-func writeUnmatchedIDs(writer io.Writer, ids []session.RequestedID, noEvents string) error {
+// writeRequestedIDs writes one line for each requested ID, saying what the
+// scan found for it. matched and noEvents complete a sentence about a
+// transcript that matched and one that was searched without a match. The ID
+// is quoted so that IDs differing only in whitespace stay distinct.
+func writeRequestedIDs(writer io.Writer, ids []session.RequestedID, matched, noEvents string) error {
 	for _, entry := range ids {
-		if entry.Status == session.IDMatched {
-			continue
-		}
 		outcomes := make([]string, 0, len(entry.Transcripts))
 		for _, transcript := range entry.Transcripts {
-			outcomes = append(outcomes, clean(transcript.Path)+" "+transcriptOutcome(transcript, noEvents))
+			outcomes = append(outcomes, clean(transcript.Path)+" "+transcriptOutcome(transcript, matched, noEvents))
 		}
 		if len(outcomes) == 0 {
 			outcomes = append(outcomes, unseenOutcome(entry))
 		}
-		if _, err := fmt.Fprintf(writer, "ID %s: %s: %s.\n", clean(entry.ID), entry.Status, strings.Join(outcomes, "; ")); err != nil {
+		if _, err := fmt.Fprintf(writer, "ID %q: %s: %s.\n", entry.ID, entry.Status, strings.Join(outcomes, "; ")); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func transcriptOutcome(transcript session.RequestedTranscript, noEvents string) string {
+func transcriptOutcome(transcript session.RequestedTranscript, matched, noEvents string) string {
 	switch transcript.Status {
+	case session.IDMatched:
+		return matched
 	case session.IDNoMatchingEvents:
 		return "was searched and " + noEvents
 	case session.IDUnreadable:

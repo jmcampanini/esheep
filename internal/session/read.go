@@ -269,10 +269,14 @@ func (q ReadQuery) selectSession(sessions []located, carrying []RequestedTranscr
 		incomplete = "; the scan was incomplete, so a transcript it missed may have the ID"
 	}
 	switch {
+	case q.Path != "" && !complete && len(paths) != 0:
+		return located{}, fmt.Errorf("the scan was incomplete, so it could not confirm that --path %q has ID %q; the diagnostics name what could not be read, and these transcripts have the ID: %s", q.Path, q.ID, strings.Join(paths, ", "))
+	case q.Path != "" && !complete:
+		return located{}, fmt.Errorf("the scan was incomplete, so it could not confirm that --path %q has ID %q; the diagnostics name what could not be read", q.Path, q.ID)
 	case q.Path != "" && len(paths) != 0:
-		return located{}, fmt.Errorf("--path %q is not a discovered transcript with ID %q; pass one of these: %s%s", q.Path, q.ID, strings.Join(paths, ", "), incomplete)
+		return located{}, fmt.Errorf("--path %q is not a discovered transcript with ID %q; pass one of these: %s", q.Path, q.ID, strings.Join(paths, ", "))
 	case q.Path != "":
-		return located{}, fmt.Errorf("--path %q is not a discovered transcript with ID %q; no discovered transcript has that ID%s", q.Path, q.ID, incomplete)
+		return located{}, fmt.Errorf("--path %q is not a discovered transcript with ID %q; no discovered transcript has that ID", q.Path, q.ID)
 	case len(paths) != 0:
 		return located{}, fmt.Errorf("ID %q names no session that can be read: %s%s", q.ID, strings.Join(paths, ", "), incomplete)
 	case !complete:

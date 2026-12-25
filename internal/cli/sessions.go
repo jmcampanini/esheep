@@ -44,7 +44,8 @@ and is [] without --id. An entry holds "id", "status", and "transcripts", the
 transcripts the scan examined that carry the ID, sorted by path. Each has
 "harness", "path", and its own "status":
 
-  matched             list: the session is listed. search: it has at least one
+  matched             list: the session passed every filter, whether or not
+                      --limit left it out. search: it has at least one
                       matching event, on this page or another.
   no-matching-events  The transcript was searched. list: no event is in the
                       period. search: no event matched.
@@ -72,9 +73,10 @@ and --archive-state leaves out whole roots and every transcript in one of the
 two Codex directories, so the ID may exist there. So may one under a root that
 is missing or not configured. "reason" appears only where described here.
 
-Text output gives each requested ID that did not match one line with its
-status, its transcripts, and what to change. These outcomes never change the
-exit status; only an incomplete scan fails.`
+Text output gives each requested ID one line with the ID in double quotes,
+its status, each of its transcripts with that transcript's outcome, and what
+to change. These outcomes never change the exit status; only an incomplete
+scan fails.`
 
 const sessionJSONHelp = `The JSON object contains "complete", "period", "requested_ids",
 "searched_sessions", and "sessions". "period" always holds the resolved since

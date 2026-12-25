@@ -47,8 +47,9 @@ among the transcripts discovered under the configured session roots. It is
 never opened or looked up as a file, so a relative path, another spelling of
 the same file, a file outside those roots, and a transcript with another ID
 all fail with exit 1 and nothing on stdout, listing the paths that carry the
-ID. An ID that names one transcript still has to match --path when it is
-given. An empty --path fails with exit 1.
+ID. When the scan was incomplete the failure says instead that it could not
+confirm the path has the ID. An ID that names one transcript still has to
+match --path when it is given. An empty --path fails with exit 1.
 
 Without --line the command selects every event of the session. A session
 with no event to select then succeeds and returns none. --line selects the

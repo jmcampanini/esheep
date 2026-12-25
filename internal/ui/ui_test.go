@@ -234,14 +234,15 @@ func requestedIDs() []session.RequestedID {
 	}
 }
 
-func requestedIDLines(noEvents string) string {
+func requestedIDLines(matched, noEvents string) string {
 	return strings.Join([]string{
-		"ID gone [31m: not-found: no transcript under the searched roots carries this ID.",
-		"ID missed: unknown: not seen, but may exist because the scan is incomplete.",
-		"ID old: unknown: not seen, but may exist in a transcript --since skipped by modification time (omit --since to check those).",
-		"ID shared: no-matching-events: /claude/a.jsonl is a subagent session (pass --subagents to include it); /claude/b .jsonl was searched and " + noEvents + ".",
-		"ID left: excluded: /cowork/a was left out by --archive-state; /cowork/b has no saved conversation event.",
-		"ID locked: unreadable: /pi/locked.jsonl carries this ID but was not read in full.",
+		`ID "loud": matched: /claude/loud.jsonl ` + matched + ".",
+		`ID "gone\x1b[31m": not-found: no transcript under the searched roots carries this ID.`,
+		`ID "missed": unknown: not seen, but may exist because the scan is incomplete.`,
+		`ID "old": unknown: not seen, but may exist in a transcript --since skipped by modification time (omit --since to check those).`,
+		`ID "shared": no-matching-events: /claude/a.jsonl is a subagent session (pass --subagents to include it); /claude/b .jsonl was searched and ` + noEvents + ".",
+		`ID "left": excluded: /cowork/a was left out by --archive-state; /cowork/b has no saved conversation event.`,
+		`ID "locked": unreadable: /pi/locked.jsonl carries this ID but was not read in full.`,
 		"",
 	}, "\n")
 }
@@ -255,7 +256,7 @@ func TestListTextAccountsForRequestedIDsAfterTheTable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "/claude/loud.jsonl\n\n" + requestedIDLines("has no event in the period") + "Matched 1 of 3 searched sessions.\n"
+	want := "/claude/loud.jsonl\n\n" + requestedIDLines("passed every filter", "has no event in the period") + "Matched 1 of 3 searched sessions.\n"
 	if !strings.HasSuffix(output.String(), want) {
 		t.Errorf("output =\n%s\nwant it to end\n%s", output.String(), want)
 	}
@@ -283,7 +284,7 @@ func TestSearchTextAccountsForRequestedIDsAfterTheSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "Matched 0 of 1 searched session and 0 hits; showing 0 sessions and 0 hits.\nSources: none.\n" + requestedIDLines("has no matching event")
+	want := "Matched 0 of 1 searched session and 0 hits; showing 0 sessions and 0 hits.\nSources: none.\n" + requestedIDLines("has a matching event", "has no matching event")
 	if output.String() != want {
 		t.Errorf("output =\n%s\nwant\n%s", output.String(), want)
 	}
