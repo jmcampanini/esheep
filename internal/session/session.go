@@ -630,6 +630,8 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 	var sources []Source
 	seen := make(map[fileIdentity]struct{})
 	seenRoots := make(map[string]struct{})
+	const clockSkewMargin = 24 * time.Hour
+	mtimeCutoff := filter.Since.Add(-clockSkewMargin)
 	for _, root := range selectedRoots {
 		if filter.ArchiveState == ArchiveArchived && root.harness != HarnessCodex && root.archiveState == ArchiveActive {
 			continue
@@ -664,6 +666,9 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 				continue
 			}
 			if excluded && len(filter.IDs) == 0 {
+				continue
+			}
+			if !filter.Since.IsZero() && t.modTime.Before(mtimeCutoff) {
 				continue
 			}
 			kept = append(kept, t)

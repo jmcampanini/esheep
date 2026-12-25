@@ -12,19 +12,26 @@ import (
 func TestSessionPeriodWorkflow(t *testing.T) {
 	home := filepath.Join(workDir, "period", "home")
 	path := filepath.Join(home, ".claude", "projects", "project", "older.jsonl")
+	const recent = `{"type":"user","timestamp":"2026-11-02T05:00:00Z","message":{"content":"retry November"}}`
 	writeSessionTranscript(t, path,
 		`{"type":"user","timestamp":"2026-08-20T10:00:00Z","message":{"content":"retry August"}}`,
-		`{"type":"user","timestamp":"2026-09-18T12:00:00Z","message":{"content":"retry September"}}`,
+		recent,
 	)
-	old := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
-	if err := os.Chtimes(path, old, old); err != nil {
+	modified := time.Date(2026, 11, 2, 5, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	backdated := filepath.Join(filepath.Dir(path), "backdated.jsonl")
+	writeSessionTranscript(t, backdated, "malformed", recent)
+	beforeCutoff := time.Date(2026, 11, 1, 4, 59, 59, 0, time.UTC)
+	if err := os.Chtimes(backdated, beforeCutoff, beforeCutoff); err != nil {
 		t.Fatal(err)
 	}
 	environment := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"), "TZ": "America/New_York"}
 	before := snapshotTree(t, home)
 	for _, command := range [][]string{{"list"}, {"search", "retry"}} {
 		args := append([]string{"sessions"}, command...)
-		args = append(args, "--harness", "claude", "--since", "2026-09-14", "--until", "2026-09-21", "--json")
+		args = append(args, "--harness", "claude", "--since", "2026-11-02", "--until", "2026-11-08", "--json")
 
 		result := runEsheep(t, environment, args...)
 
@@ -50,11 +57,11 @@ func TestSessionPeriodWorkflow(t *testing.T) {
 		if !report.Complete || len(report.Sessions) != 1 || report.Sessions[0].ID != "older" || report.Sessions[0].StartedAt != "2026-08-20T10:00:00Z" {
 			t.Fatalf("%s report = %+v, want older session", command[0], report)
 		}
-		if report.Period.Since != "2026-09-14T00:00:00-04:00" || report.Period.Until != "2026-09-22T00:00:00-04:00" {
+		if report.Period.Since != "2026-11-02T00:00:00-05:00" || report.Period.Until != "2026-11-09T00:00:00-05:00" {
 			t.Errorf("period = %+v, want resolved local calendar bounds", report.Period)
 		}
-		if command[0] == "search" && (len(report.Sessions[0].Hits) != 1 || report.Sessions[0].Hits[0].Line != 2 || report.Sessions[0].Hits[0].Timestamp != "2026-09-18T12:00:00Z") {
-			t.Errorf("hits = %+v, want only the September event", report.Sessions[0].Hits)
+		if command[0] == "search" && (len(report.Sessions[0].Hits) != 1 || report.Sessions[0].Hits[0].Line != 2 || report.Sessions[0].Hits[0].Timestamp != "2026-11-02T05:00:00Z") {
+			t.Errorf("hits = %+v, want only the November event", report.Sessions[0].Hits)
 		}
 	}
 	invalid := runEsheep(t, environment, "sessions", "search", ".", "--raw", "--since", "7d")

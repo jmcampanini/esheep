@@ -16,6 +16,8 @@ This topic states which files are read for each harness and where a
 session's projects, title, archive state, and subagent marker come from.
 'sessions list', 'sessions search', and 'sessions peek' all follow it.
 
+`+sessionSinceHelp+`
+
 Session roots default to ~/.claude/projects, ~/.pi/agent/sessions,
 ~/.codex/sessions, and ~/.codex/archived_sessions. Configure the Claude and Pi
 paths and the Codex home under [sessions] in TOML; Codex transcript paths are
@@ -47,10 +49,9 @@ Zstandard-compressed .jsonl.zst files in both directories. A compressed
 rollout is decompressed while streaming and never written back out; its
 result path names the compressed file, and hit line numbers address lines of
 the decompressed content. A compressed rollout and a plain rollout of the same
-session are distinct files and remain separate results. Corrupt, truncated,
-or otherwise undecodable compressed rollouts produce transcript-read
-diagnostics and make the scan incomplete. Other harnesses discover only
-.jsonl transcripts.
+session are distinct files and remain separate results. If decompression
+fails, esheep reports transcript-read and marks the scan incomplete.
+Other harnesses discover only .jsonl transcripts.
 
 Work and Cowork transcripts qualify when they contain a supported user message,
 assistant message, tool call, or tool result. Title-only and

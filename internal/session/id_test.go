@@ -89,6 +89,7 @@ func TestIDFilterPreservesMatchingSessions(t *testing.T) {
 		{name: "archive intersection", filter: Filter{ArchiveState: ArchiveArchived, IDs: []string{"Shared"}}, want: []string{"work"}},
 		{name: "late project intersection", filter: Filter{IDs: []string{"Shared"}, Project: "LATE-PROJECT"}, want: []string{"codex", "work"}},
 		{name: "since intersection", filter: Filter{IDs: []string{"Shared"}, Since: modified.Add(time.Second)}, subagents: 1, undated: 3},
+		{name: "just past the clock skew margin", filter: Filter{IDs: []string{"Shared"}, Since: modified.Add(24*time.Hour + time.Nanosecond)}},
 		{name: "until intersection", filter: Filter{IDs: []string{"Shared"}, Until: started.Add(-time.Second)}, subagents: 1, undated: 3},
 		{name: "subagents on request", filter: Filter{IDs: []string{"Shared"}, IncludeSubagents: true}, want: []string{"claude", "child", "codex", "work", "pi"}},
 	} {
