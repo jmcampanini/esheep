@@ -9,12 +9,14 @@ func newExitCodesTopic() *cobra.Command {
   1  Application failure: a value rejected by the command after parsing,
      invalid configuration, transcript input, or output prevented the
      command from succeeding. 'sessions list' and 'sessions search' exit 1
-     when the scan is incomplete. 'sessions read' exits 1, printing no
+     when the scan is incomplete, as when filesystem failures prevent a
+     complete inventory or search. 'sessions read' exits 1, printing no
      events, when its ID names no session, or several without a --path
      that selects one, when the transcript cannot be read to its end, or
-     when no --line value selects an event. It exits 1 after printing its
-     events when only some --line values select an event, or when a root
-     or another transcript that could carry the ID cannot be read.
+     when no --line value selects an event.
+     It exits 1 after printing its events when only some --line values
+     select an event, or when a root or another transcript that could
+     carry the ID cannot be read.
   2  Usage error: an unknown command, flag, or operand; operands that
      fail a command's positional grammar; or a flag value the command
      library cannot parse.

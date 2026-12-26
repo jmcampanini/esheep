@@ -32,7 +32,7 @@ directories under the home. Each defaults to ~/.claude/projects,
 be empty. [sessions.claude-cowork].path locates local Claude Cowork
 conversations; it defaults to the platform location on macOS, has no
 default on Linux, and an empty value disables Cowork discovery. 'esheep
-sessions --help' describes what is read under each root.
+help harnesses' describes what is read under each root.
 
 Any other key, in any table, is an error naming the key.
 
