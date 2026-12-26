@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-var collectionGoal = regexp.MustCompile(`\d+ MB goal`)
+var firstCollectionGoal = regexp.MustCompile(`(?m)^gc 1 @.* (\d+ MB) goal`)
 
 func TestGOGCOverridesDefaultCollectionTarget(t *testing.T) {
 	home := t.TempDir()
@@ -19,8 +19,8 @@ func TestGOGCOverridesDefaultCollectionTarget(t *testing.T) {
 		gogc     string
 		wantGoal string
 	}{
-		{name: "default", wantGoal: "16 MB goal"},
-		{name: "percentage", gogc: "100", wantGoal: "4 MB goal"},
+		{name: "default", wantGoal: "16 MB"},
+		{name: "percentage", gogc: "100", wantGoal: "4 MB"},
 		{name: "off", gogc: "off"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -31,9 +31,12 @@ func TestGOGCOverridesDefaultCollectionTarget(t *testing.T) {
 			if result.exitCode != 0 {
 				t.Fatalf("process result = %#v", result)
 			}
-			firstGoal := collectionGoal.FindString(result.stderr)
-			if firstGoal != test.wantGoal {
-				t.Errorf("first collection goal = %q, want %q; stderr:\n%s", firstGoal, test.wantGoal, result.stderr)
+			goal := ""
+			if match := firstCollectionGoal.FindStringSubmatch(result.stderr); match != nil {
+				goal = match[1]
+			}
+			if goal != test.wantGoal {
+				t.Errorf("first collection goal = %q, want %q; stderr:\n%s", goal, test.wantGoal, result.stderr)
 			}
 		})
 	}
