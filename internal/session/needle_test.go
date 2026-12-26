@@ -54,6 +54,16 @@ func TestNeedleGivesUpOnLongNearMisses(t *testing.T) {
 	}
 }
 
+func TestSweepKeepsTheGroundCoveredBeforeNearMisses(t *testing.T) {
+	const clean = 10000
+	needle := newNeedle(regexp.MustCompile("(?i)" + strings.Repeat("s", 20)))
+	text := strings.Repeat(".", clean) + strings.Repeat(strings.Repeat("s", 19)+" ", 1000)
+	sweep := needle.sweep([]byte(text))
+	if next := sweep.next(0); next < clean-maxLiteralBytes || next == len(text) {
+		t.Errorf("next before near misses at %d = %d, want a place near them", clean, next)
+	}
+}
+
 func TestNeedleAgreesWithRegexp(t *testing.T) {
 	patterns := []string{
 		"git|github", "github|git", "(?:git|github)$", "(git|pull) request", "push|pull|fetch",
@@ -164,6 +174,53 @@ func FuzzNeedleAgreesWithRegexp(f *testing.F) {
 		}
 		checkNeedle(t, newNeedle(pattern), pattern, text)
 	})
+}
+
+func TestRawSearchFindsTheLinesTheRegexpMatches(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	pieces := []string{
+		"retry", "RETRY", "Refused", "di\u017f\u212a", "disk", "na\u00cfve", "retr", "efused", strings.Repeat("s", 19), strings.Repeat("S", 20),
+		"\r", " ", "\xff", "\xc3", "filler text ", strings.Repeat("filler ", 30), strings.Repeat("x", 9000),
+	}
+	var lines []string
+	for size := 0; size < 3*readBlockSize; {
+		var line strings.Builder
+		for range random.IntN(6) {
+			line.WriteString(pieces[random.IntN(len(pieces))])
+		}
+		lines = append(lines, line.String())
+		size += line.Len() + 1
+	}
+	lines = append(lines, strings.Repeat("y", 2*readBlockSize)+"retry", "", "last refused")
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "raw.jsonl"), time.Now(), []byte(strings.Join(lines, "\n")))
+
+	for _, source := range []string{
+		"retry", "absent", "absent|retry", "refused|absent|naïve", `\bdisk\b`, "[a-z]+ retry", "x*retry$", "^retry", "^$", "[0-9]", ".",
+		strings.Repeat("s", 20), strings.Repeat("s", 20) + "|absent|refused", "[\\n ]retry", `retry\r`, `\r|absent`, `\n|absent`, "[a-z]{3} retry",
+	} {
+		t.Run(source, func(t *testing.T) {
+			pattern := regexp.MustCompile("(?i)" + source)
+			var want []int
+			for i, line := range lines {
+				if pattern.MatchString(strings.TrimRight(line, "\r")) {
+					want = append(want, i+1)
+				}
+			}
+
+			report := Search(t.Context(), Roots{Pi: root}, Filter{}, SearchQuery{Pattern: pattern, Raw: true})
+
+			var got []int
+			for _, session := range report.Sessions {
+				for _, hit := range session.Hits {
+					got = append(got, hit.Line)
+				}
+			}
+			if !report.Complete || !slices.Equal(got, want) {
+				t.Errorf("complete %v with %d hits %.40v, want %d hits %.40v", report.Complete, len(got), got, len(want), want)
+			}
+		})
+	}
 }
 
 func TestRawSearchReadsEveryKindOfLine(t *testing.T) {
