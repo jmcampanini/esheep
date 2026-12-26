@@ -34,6 +34,11 @@ func TestTextShowsThePathOfASessionThatSharesItsID(t *testing.T) {
 		{name: "list with the other filtered out", args: []string{"list", "--project", "/work/b"}, want: []string{second}},
 		{name: "list with the other outside the period", args: []string{"list", "--until", "2026-01-02T12:00:00Z"}, want: []string{second}},
 		{name: "list a session with its own ID", args: []string{"list", "--project", "/work/c"}},
+		{name: "search everything", args: []string{"search", "from"}, want: []string{first, second}},
+		{name: "search with the other on the next page", args: []string{"search", "from", "--limit", "1"}, want: []string{first}},
+		{name: "search with the other filtered out", args: []string{"search", "from", "--project", "/work/b"}, want: []string{second}},
+		{name: "search with no match in the other", args: []string{"search", "from b"}, want: []string{second}},
+		{name: "search a session with its own ID", args: []string{"search", "from c"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			text := runEsheep(t, env, append(append([]string{"sessions"}, test.args...), "--harness", "claude")...)

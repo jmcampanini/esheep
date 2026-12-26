@@ -87,13 +87,13 @@ whatever the page.
 
 Text output begins with the same summary: matched, searched, and returned
 counts, the sources, the next cursor when more sessions remain, and the line
-for each requested ID. Each session then begins with its harness, id=
-followed by the full session ID, recorded start time (or file modification
-time when unavailable), project directories, title where one is recorded,
-archive state, and origin, with the canonical transcript path on the next
-line. A session with omitted hits ends with a line counting them, which are
-the earlier ones under --from-end. With --full-text each hit's text follows
-its line, indented four spaces, with a note after text the cap cut.
+for each requested ID. Each session then begins with its harness, id= followed
+by the full session ID, start time, project directories, title where one is
+recorded, archive state, and origin. The canonical transcript path follows on
+the next line only for a session that shares its ID, as 'Shared IDs' below
+describes. A session with omitted hits ends with a line counting them, which
+are the earlier ones under --from-end. With --full-text each hit's text
+follows its line, indented four spaces, with a note after text the cap cut.
 Text output labels calls as call:<tool> and results as result:<tool>, using ?
 for an unknown tool name, and shows origin and recorded call IDs.
 
@@ -131,14 +131,15 @@ missing evidence. It also shows policy= when a policy was recorded.
 Shared IDs
 
 Several transcripts can carry one session ID, and 'sessions read' then needs
---path as well. List text output shows the path of a session whose ID the scan
-found on another session too, even when a filter or --limit left the other one
-out. It omits every other path, which --json and 'sessions read' give. A scan
-does not read the IDs of transcripts that --since skips by modification time,
-that --harness or --archive-state leaves out by location, or that are stored
-as subagents while --subagents is off, so an ID shared only with one of those
-appears without a path. 'sessions read' looks among all of them and never
-picks one: it fails and lists their paths.
+--path as well. List and search text output show the path of a session whose
+ID the scan found on another session too, even when a filter, --limit, or the
+search left the other one out. They omit the path of every other session,
+which --json and 'sessions read' give. A scan does not read the IDs of
+transcripts that --since skips by modification time, that --harness or
+--archive-state leaves out by location, or that are stored as subagents while
+--subagents is off, so an ID shared only with one of those appears without a
+path. 'sessions read' looks among all of them and never picks one, so it fails
+and lists their paths.
 
 Requested IDs
 
