@@ -39,10 +39,10 @@ const claudeMetaLimit = 512
 const claudeTitleTail = 64 * 1024
 
 type claudeMetaRecord struct {
-	AiTitle     string `json:"aiTitle"`
-	CustomTitle string `json:"customTitle"`
-	Cwd         string `json:"cwd"`
-	Timestamp   string `json:"timestamp"`
+	AiTitle     jsonText `json:"aiTitle"`
+	CustomTitle jsonText `json:"customTitle"`
+	Cwd         jsonText `json:"cwd"`
+	Timestamp   jsonText `json:"timestamp"`
 }
 
 func (claudeAdapter) meta(t transcript, ids idFilter) describedSession {
@@ -59,22 +59,22 @@ func (claudeAdapter) meta(t transcript, ids idFilter) describedSession {
 	}
 
 	var aiTitle string
-	err := forEachLine(t.path, func(line int, data []byte) bool {
+	err := forEachRecord(t.path, func(line int, data jsonValue) bool {
 		var record claudeMetaRecord
-		if decodeRecord(data, &record) != nil {
+		if !data.decode(&record) {
 			return line < claudeMetaLimit
 		}
 		if len(entry.Projects) == 0 {
-			entry.Projects = projectPaths(record.Cwd)
+			entry.Projects = projectPaths(record.Cwd.String())
 		}
 		if entry.StartedAt.IsZero() {
 			entry.StartedAt = parseTimestamp(record.Timestamp)
 		}
 		if entry.Title == "" {
-			entry.Title = record.CustomTitle
+			entry.Title = record.CustomTitle.String()
 		}
 		if aiTitle == "" {
-			aiTitle = record.AiTitle
+			aiTitle = record.AiTitle.String()
 		}
 		return line < claudeMetaLimit && (len(entry.Projects) == 0 || entry.StartedAt.IsZero() || entry.Title == "")
 	})
@@ -107,93 +107,81 @@ func claudeLatestTitle(path string) (string, error) {
 
 type claudeEnvelope struct {
 	claudeOriginMetadata
-	CommandTextBlocks json.RawMessage             `json:"commandTextBlocks"`
-	IsCompactSummary  json.RawMessage             `json:"isCompactSummary"`
-	Sandboxed         json.RawMessage             `json:"sandboxed"`
-	IsMeta            bool                        `json:"isMeta"`
-	Message           messageField[claudeMessage] `json:"message"`
-	Timestamp         string                      `json:"timestamp"`
-	Type              string                      `json:"type"`
+	CommandTextBlocks json.RawMessage `json:"commandTextBlocks"`
+	IsCompactSummary  json.RawMessage `json:"isCompactSummary"`
+	Sandboxed         json.RawMessage `json:"sandboxed"`
+	IsMeta            bool            `json:"isMeta"`
+	Message           jsonValue       `json:"message"`
+	Timestamp         jsonText        `json:"timestamp"`
+	Type              jsonText        `json:"type"`
 }
 
 func (claudeAdapter) scan(path string, visit func(event) bool) (int, error) {
 	malformed := 0
 	calls := make(claudeCalls)
-	err := forEachLine(path, func(line int, data []byte) bool {
+	err := forEachRecord(path, func(line int, record jsonValue) bool {
 		var envelope claudeEnvelope
-		if decodeRecord(data, &envelope) != nil {
+		if !record.decode(&envelope) {
 			malformed++
 			return true
 		}
 		base := event{line: line, timestamp: parseTimestamp(envelope.Timestamp)}
-		return envelope.events(data, base, calls, visit)
+		return envelope.events(base, calls, visit)
 	})
 	return malformed, err
 }
 
-func (e *claudeEnvelope) events(data []byte, base event, calls claudeCalls, visit func(event) bool) bool {
+func (e *claudeEnvelope) events(base event, calls claudeCalls, visit func(event) bool) bool {
 	if string(e.IsCompactSummary) == "true" {
 		return true
 	}
-	message := &e.Message.value
-	switch e.Type {
+	switch e.Type.String() {
 	case "user":
-		base.origin = e.eventOrigin()
-		return claudeUserEvents(message.Content, e.IsMeta, e.CommandTextBlocks, e.Sandboxed, base, calls, visit)
+		return claudeUserEvents(e, base, calls, visit)
 	case "assistant":
-		return claudeAssistantEvents(message.assistantItems(data), base, calls, visit)
+		message := decodeNested[claudeAssistantMessage](e.Message)
+		return claudeAssistantEvents(message.Content, base, calls, visit)
 	}
 	return true
 }
 
-type claudeMessage struct {
-	Content textOrBlocks[claudeContentItem] `json:"content"`
+type claudeUserMessage struct {
+	Content jsonValue `json:"content"`
 }
 
-type claudeRepeatedContent struct {
-	Message messageField[struct {
-		Content []claudeContentItem `json:"content"`
-	}] `json:"message"`
-}
-
-func (m *claudeMessage) assistantItems(data []byte) []claudeContentItem {
-	if m.Content.occurrences <= 1 {
-		return m.Content.blocks
-	}
-	var envelope claudeRepeatedContent
-	if decodeRecord(data, &envelope) != nil {
-		return nil
-	}
-	return envelope.Message.value.Content
+type claudeAssistantMessage struct {
+	Content []claudeContentItem `json:"content"`
 }
 
 type claudeContentItem struct {
-	Content   textOrBlocks[textBlock] `json:"content"`
-	ID        string                  `json:"id"`
-	Input     json.RawMessage         `json:"input"`
-	IsError   *bool                   `json:"is_error"`
-	Name      string                  `json:"name"`
-	Text      string                  `json:"text"`
-	ToolUseID string                  `json:"tool_use_id"`
-	Type      string                  `json:"type"`
+	Content   jsonValue `json:"content"`
+	ID        jsonText  `json:"id"`
+	Input     jsonValue `json:"input"`
+	IsError   *bool     `json:"is_error"`
+	Name      jsonText  `json:"name"`
+	Text      jsonText  `json:"text"`
+	ToolUseID jsonText  `json:"tool_use_id"`
+	Type      jsonText  `json:"type"`
 }
 
 // claudeUserEvents emits user text and tool results. A user record's content
 // is either the typed prompt string or an array mixing text and tool_result
 // blocks; isMeta marks injected text the human never wrote, apart from the
 // blocks commandTextBlocks attributes to them.
-func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, commandTextBlocks, sandboxed json.RawMessage, base event, calls claudeCalls, visit func(event) bool) bool {
+func claudeUserEvents(envelope *claudeEnvelope, base event, calls claudeCalls, visit func(event) bool) bool {
 	base.kind = KindMessage
-	if !isMeta && content.text != "" {
-		base.role, base.text = RoleUser, content.text
+	content := decodeNested[claudeUserMessage](envelope.Message).Content
+	if text := content.asText(); !envelope.IsMeta && !text.empty() {
+		base.origin, base.role, base.text = envelope.eventOrigin(), RoleUser, text
 		return visit(base)
 	}
-	items := content.blocks
+	items := decodeNested[[]claudeContentItem](content)
+	sandboxed := envelope.Sandboxed
 	// The flag belongs to the envelope, so multiple results are ambiguous.
 	if sandboxed != nil {
 		results := 0
 		for _, item := range items {
-			if item.Type == "tool_result" {
+			if item.Type.String() == "tool_result" {
 				results++
 			}
 		}
@@ -202,25 +190,29 @@ func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, comm
 		}
 	}
 	userTexts := len(items)
-	if isMeta {
-		userTexts = claudeOwnTextBlocks(commandTextBlocks, items)
+	if envelope.IsMeta {
+		userTexts = claudeOwnTextBlocks(envelope.CommandTextBlocks, items)
 	}
+	var origin *EventOrigin
 	for _, item := range items {
-		switch item.Type {
+		switch item.Type.String() {
 		case "text":
 			userTexts--
-			if userTexts >= 0 && item.Text != "" {
+			if userTexts >= 0 && !item.Text.empty() {
+				if origin == nil {
+					origin = new(envelope.eventOrigin())
+				}
 				e := base
-				e.role, e.text = RoleUser, item.Text
+				e.origin, e.role, e.text = *origin, RoleUser, item.Text
 				if !visit(e) {
 					return false
 				}
 			}
 		case "tool_result":
 			e := base
-			e.callID, e.kind, e.origin = item.ToolUseID, KindToolResult, EventOrigin{Kind: EventOriginTool}
-			e.role, e.tool = RoleTool, calls[item.ToolUseID].name
-			e.sandbox = calls.resultSandbox(item.ToolUseID, sandboxed)
+			e.callID, e.kind, e.origin = item.ToolUseID.String(), KindToolResult, EventOrigin{Kind: EventOriginTool}
+			e.role, e.tool = RoleTool, calls[e.callID].name
+			e.sandbox = calls.resultSandbox(e.callID, sandboxed)
 			e.text, e.textless = flattenText(item.Content)
 			e.failed = item.IsError != nil && *item.IsError
 			if !visit(e) {
@@ -243,7 +235,7 @@ func claudeOwnTextBlocks(marker json.RawMessage, items []claudeContentItem) int 
 	}
 	texts := 0
 	for _, item := range items {
-		if item.Type == "text" {
+		if item.Type.String() == "text" {
 			texts++
 		}
 	}
@@ -257,9 +249,9 @@ func claudeAssistantEvents(items []claudeContentItem, base event, calls claudeCa
 	base.kind = KindMessage
 	base.origin = EventOrigin{Kind: EventOriginAgent}
 	for _, item := range items {
-		switch item.Type {
+		switch item.Type.String() {
 		case "text":
-			if item.Text != "" {
+			if !item.Text.empty() {
 				e := base
 				e.role, e.text = RoleAssistant, item.Text
 				if !visit(e) {
@@ -268,14 +260,14 @@ func claudeAssistantEvents(items []claudeContentItem, base event, calls claudeCa
 			}
 		case "tool_use":
 			e := base
-			if item.Name == "Bash" {
+			e.callID, e.kind, e.role, e.tool = item.ID.String(), KindToolCall, RoleTool, item.Name.String()
+			if e.tool == "Bash" {
 				e.sandbox = claudeSandbox(item.Input)
 			}
-			if item.ID != "" {
-				calls[item.ID] = claudeCall{name: item.Name, sandbox: e.sandbox}
+			if e.callID != "" {
+				calls[e.callID] = claudeCall{name: e.tool, sandbox: e.sandbox}
 			}
-			e.callID, e.kind = item.ID, KindToolCall
-			e.role, e.tool, e.text, e.structured = RoleTool, item.Name, compactJSON(item.Input), true
+			e.text, e.structured = jsonLine(item.Input), true
 			if !visit(e) {
 				return false
 			}

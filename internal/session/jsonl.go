@@ -70,6 +70,22 @@ func readTranscript(path string, read func(io.Reader) error) error {
 	return nil
 }
 
+// forEachRecord streams a transcript as forEachLine does, calling visit with
+// the JSON value of each line. A malformed line has the zero jsonValue. What
+// visit receives, and all it reads from it, is valid only during the call.
+func forEachRecord(path string, visit func(line int, record jsonValue) bool) error {
+	index := recordIndexes.Get().(*jsonIndex)
+	defer func() {
+		index.data = nil
+		recordIndexes.Put(index)
+	}()
+	return forEachLine(path, func(line int, data []byte) bool {
+		return visit(line, index.parse(data))
+	})
+}
+
+var recordIndexes = sync.Pool{New: func() any { return new(jsonIndex) }}
+
 // readZstd decodes one transcript of size bytes with a single-goroutine,
 // low-memory decoder. An empty file fails because the decoder would read it as
 // an empty transcript.
@@ -240,70 +256,29 @@ func walkJSONLTranscripts(root string, rules walkRules) ([]transcript, []Diagnos
 	return transcripts, diagnostics
 }
 
-// A mistyped message or block invalidates just its enclosing object or array.
-// Skip that value from its start so syntax errors still fail the record.
-func decodeNested[T any](d *recordDecoder, i int, open byte, dst *T) (int, error) {
-	var zero T
-	*dst = zero
-	if d.peek(i) != open {
-		return d.skip(i)
-	}
-	depth := d.depth
-	end, err := d.decode(i, dst)
-	if errors.Is(err, errMistypedJSON) {
-		*dst, d.depth = zero, depth
-		return d.skip(i)
-	}
-	return end, err
-}
-
-type messageField[T any] struct {
-	value T
-}
-
-func (m *messageField[T]) decodeValue(d *recordDecoder, i int) (int, error) {
-	return decodeNested(d, i, '{', &m.value)
-}
-
-type textOrBlocks[T any] struct {
-	occurrences int
-	text        string
-	blocks      []T
-}
-
-func (c *textOrBlocks[T]) decodeValue(d *recordDecoder, i int) (int, error) {
-	*c = textOrBlocks[T]{occurrences: c.occurrences + 1}
-	if d.peek(i) == '"' {
-		var err error
-		c.text, i, err = d.text(i)
-		return i, err
-	}
-	return decodeNested(d, i, '[', &c.blocks)
-}
-
 type textBlock struct {
-	Text *string `json:"text"`
-	Type string  `json:"type"`
+	Text *jsonText `json:"text"`
+	Type jsonText  `json:"type"`
 }
 
-// flattenText extracts human-readable text from content that is either a
-// JSON string or an array of content blocks carrying "text" fields. It also
-// returns the distinct types of the blocks that carry no text field.
-func flattenText(content textOrBlocks[textBlock]) (string, []string) {
-	if len(content.blocks) == 0 {
-		return content.text, nil
+// flattenText finds human-readable text in content that is either a JSON
+// string or an array of content blocks carrying "text" fields. It also returns
+// the distinct types of the blocks that carry no text field.
+func flattenText(content jsonValue) (recordedText, []string) {
+	blocks := decodeNested[[]textBlock](content)
+	if len(blocks) == 0 {
+		return content.asText(), nil
 	}
-	parts := make([]string, 0, len(content.blocks))
+	parts := make([]jsonText, 0, len(blocks))
 	var textless []string
-	for _, block := range content.blocks {
-		switch {
-		case block.Text == nil:
-			textless = appendDistinctType(textless, block.Type)
-		case *block.Text != "":
+	for _, block := range blocks {
+		if block.Text == nil {
+			textless = appendDistinctType(textless, block.Type.String())
+		} else if !block.Text.empty() {
 			parts = append(parts, *block.Text)
 		}
 	}
-	return strings.Join(parts, "\n"), textless
+	return joinText(parts), textless
 }
 
 func appendDistinctType(types []string, name string) []string {
@@ -313,21 +288,59 @@ func appendDistinctType(types []string, name string) []string {
 	return append(types, name)
 }
 
-// compactJSON renders raw JSON on one line for matching and excerpts.
-func compactJSON(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
+// recordedText is an event's text, still undecoded in its record.
+type recordedText interface {
+	// decode returns the text, which is valid until the next text of the
+	// record is decoded and must not be modified.
+	decode() []byte
+}
+
+// jsonLine is a value whose text is its JSON on one line.
+type jsonLine jsonValue
+
+func (l jsonLine) decode() []byte {
+	raw := jsonValue(l).raw()
+	if raw == nil || !l.index.spaced {
+		return raw
 	}
-	var b bytes.Buffer
-	if json.Compact(&b, raw) != nil {
-		return string(raw)
+	var line bytes.Buffer
+	if json.Compact(&line, raw) != nil {
+		return raw
 	}
-	return b.String()
+	return line.Bytes()
+}
+
+// joinText joins texts with newlines.
+func joinText(texts []jsonText) recordedText {
+	if len(texts) == 1 {
+		return texts[0]
+	}
+	return joinedText(texts)
+}
+
+type joinedText []jsonText
+
+func (j joinedText) decode() []byte {
+	if len(j) == 0 {
+		return nil
+	}
+	x := j[0].index
+	x.text = x.text[:0]
+	for i, text := range j {
+		if i > 0 {
+			x.text = append(x.text, '\n')
+		}
+		x.text = x.appendString(x.text, text.at)
+	}
+	return x.text
 }
 
 // parseTimestamp reads an RFC 3339 timestamp, returning zero on failure.
-func parseTimestamp(value string) time.Time {
-	t, err := time.Parse(time.RFC3339, value)
+func parseTimestamp(value jsonText) time.Time {
+	if value.empty() {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, string(value.decode()))
 	if err != nil {
 		return time.Time{}
 	}

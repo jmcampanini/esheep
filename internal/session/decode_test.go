@@ -1,84 +1,164 @@
 package session
 
 import (
+	"bytes"
 	"encoding/json"
-	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"errors"
 	"fmt"
 	"math/rand/v2"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
+// decodeRecord decodes a line as the adapters do.
+func decodeRecord(data []byte, dst any) bool {
+	return new(jsonIndex).parse(data).decode(dst)
+}
+
 // decodeReference is the encoding/json/v2 decoder that decodeRecord must agree
-// with. The UnmarshalJSONFrom methods below complete it.
+// with. It decodes into the referenceType of a destination.
 func decodeReference(data []byte, dst any) error {
 	return jsonv2.Unmarshal(data, dst, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
 }
 
-func (m *messageField[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return decodeNestedReference(dec, '{', &m.value)
-}
-
-func (c *textOrBlocks[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	*c = textOrBlocks[T]{occurrences: c.occurrences + 1}
-	if dec.PeekKind() == '"' {
-		return jsonv2.UnmarshalDecode(dec, &c.text)
+// referenceType returns t with a string for every jsonText and a
+// json.RawMessage for every jsonValue in it.
+func referenceType(t reflect.Type) reflect.Type {
+	switch t {
+	case reflect.TypeFor[jsonText]():
+		return reflect.TypeFor[string]()
+	case reflect.TypeFor[jsonValue]():
+		return reflect.TypeFor[json.RawMessage]()
+	case reflect.TypeFor[json.RawMessage]():
+		return t
 	}
-	return decodeNestedReference(dec, '[', &c.blocks)
-}
-
-func decodeNestedReference[T any](dec *jsontext.Decoder, kind jsontext.Kind, dst *T) error {
-	var zero T
-	*dst = zero
-	if dec.PeekKind() != kind {
-		return dec.SkipValue()
-	}
-	depth := dec.StackDepth()
-	if err := jsonv2.UnmarshalDecode(dec, dst); err != nil {
-		if _, ok := errors.AsType[*jsonv2.SemanticError](err); !ok {
-			return err
-		}
-		*dst = zero
-		for dec.StackDepth() > depth {
-			if _, err := dec.ReadToken(); err != nil {
-				return err
+	switch t.Kind() {
+	case reflect.Pointer:
+		return reflect.PointerTo(referenceType(t.Elem()))
+	case reflect.Slice:
+		return reflect.SliceOf(referenceType(t.Elem()))
+	case reflect.Struct:
+		var fields []reflect.StructField
+		for _, field := range reflect.VisibleFields(t) {
+			if !field.Anonymous {
+				fields = append(fields, reflect.StructField{Name: field.Name, Type: referenceType(field.Type), Tag: field.Tag})
 			}
 		}
+		return reflect.StructOf(fields)
 	}
-	return nil
+	return t
 }
 
-// recordTypes are the types that the adapters pass to decodeRecord.
+// resolved returns v as its referenceType, with every text decoded. It passes
+// each value that v refers to on to visit.
+func resolved(t *testing.T, v reflect.Value, visit func(jsonValue)) reflect.Value {
+	t.Helper()
+	out := reflect.New(referenceType(v.Type())).Elem()
+	switch value := v.Interface().(type) {
+	case jsonText:
+		text := value.String()
+		if string(value.decode()) != text || value.empty() != (text == "") {
+			t.Fatalf("text %q decodes to %q, empty %v", text, value.decode(), value.empty())
+		}
+		out.SetString(text)
+		return out
+	case jsonValue:
+		if value.present() {
+			visit(value)
+			out.SetBytes(value.raw())
+		}
+		return out
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			out.Set(resolved(t, v.Elem(), visit).Addr())
+		}
+	case reflect.Slice:
+		if v.Type() == out.Type() {
+			return v
+		}
+		if v.IsNil() {
+			return out
+		}
+		out.Set(reflect.MakeSlice(out.Type(), 0, v.Len()))
+		for i := range v.Len() {
+			out.Set(reflect.Append(out, resolved(t, v.Index(i), visit)))
+		}
+	case reflect.Struct:
+		for _, field := range reflect.VisibleFields(v.Type()) {
+			if !field.Anonymous {
+				out.FieldByName(field.Name).Set(resolved(t, v.FieldByIndex(field.Index), visit))
+			}
+		}
+	default:
+		out.Set(v)
+	}
+	return out
+}
+
+// recordTypes are the types that the adapters decode records into.
 var recordTypes = []reflect.Type{
+	reflect.TypeFor[[]claudeContentItem](),
+	reflect.TypeFor[[]textBlock](),
+	reflect.TypeFor[claudeAssistantMessage](),
 	reflect.TypeFor[claudeEnvelope](),
 	reflect.TypeFor[claudeMetaRecord](),
-	reflect.TypeFor[claudeRepeatedContent](),
+	reflect.TypeFor[claudeSandboxArgs](),
+	reflect.TypeFor[claudeUserMessage](),
 	reflect.TypeFor[codexEnvelope](),
 	reflect.TypeFor[codexEvent](),
 	reflect.TypeFor[codexResponseItem](),
+	reflect.TypeFor[codexSandboxArgs](),
 	reflect.TypeFor[codexSessionMeta](),
 	reflect.TypeFor[codexWorkspace](),
 	reflect.TypeFor[coworkEnvelope](),
 	reflect.TypeFor[piEnvelope](),
+	reflect.TypeFor[piMessage](),
 	reflect.TypeFor[piMetaRecord](),
 }
 
 func checkAgainstReference(t *testing.T, data []byte) {
 	t.Helper()
+	checkValue(t, new(jsonIndex).parse(data), data, make(map[int]bool))
+}
+
+// checkValue decodes a value into every type, and does the same with each value
+// that the results refer to. The nodes in seen are checked already.
+func checkValue(t *testing.T, value jsonValue, data []byte, seen map[int]bool) {
+	t.Helper()
+	var nested []jsonValue
 	for _, recordType := range recordTypes {
-		got, want := reflect.New(recordType), reflect.New(recordType)
-		gotErr, wantErr := decodeRecord(data, got.Interface()), decodeReference(data, want.Interface())
-		if (gotErr == nil) != (wantErr == nil) {
-			t.Fatalf("%v: error %v, reference %v\nrecord: %.300q", recordType, gotErr, wantErr, data)
+		got, want := reflect.New(recordType), reflect.New(referenceType(recordType))
+		fits, err := value.decode(got.Interface()), decodeReference(data, want.Interface())
+		if fits != (err == nil) {
+			t.Fatalf("%v: fits %v, reference error %v\nrecord: %.300q", recordType, fits, err, data)
 		}
-		if gotErr == nil && !reflect.DeepEqual(got.Interface(), want.Interface()) {
-			t.Fatalf("%v:\n     got %+v\nreference %+v\nrecord: %.300q", recordType, got, want, data)
+		if !fits {
+			continue
 		}
+		result := resolved(t, got.Elem(), func(v jsonValue) {
+			if !seen[v.at] {
+				seen[v.at] = true
+				nested = append(nested, v)
+			}
+		})
+		if !reflect.DeepEqual(result.Interface(), want.Elem().Interface()) {
+			t.Fatalf("%v:\n     got %+v\nreference %+v\nrecord: %.300q", recordType, result, want.Elem(), data)
+		}
+	}
+	for _, v := range nested {
+		var line bytes.Buffer
+		if err := json.Compact(&line, v.raw()); err != nil || !bytes.Equal(jsonLine(v).decode(), line.Bytes()) {
+			t.Fatalf("line %.300q, reference %.300q, %v", jsonLine(v).decode(), line.Bytes(), err)
+		}
+		checkValue(t, v, v.raw(), seen)
 	}
 }
 
@@ -133,72 +213,84 @@ func TestDecodeRecordRejectsInvalidRecords(t *testing.T) {
 		{"syntax error after a mistyped block", `{"message":{"content":[{"type":7},{"a":]}]}}`, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := decodeRecord([]byte(test.data), new(claudeEnvelope)); (err != nil) != test.reject {
-				t.Errorf("error %v, want rejection %v", err, test.reject)
+			if fits := decodeRecord([]byte(test.data), new(claudeEnvelope)); fits == test.reject {
+				t.Errorf("decoded %v, want rejection %v", fits, test.reject)
 			}
 			checkAgainstReference(t, []byte(test.data))
 		})
 	}
 }
 
+// recorded returns a resolved value with every struct as a map from member names
+// to the fields that are not zero.
+func recorded(v reflect.Value) any {
+	switch v.Kind() {
+	case reflect.Pointer:
+		return recorded(v.Elem())
+	case reflect.Struct:
+		members := make(map[string]any)
+		for field, value := range v.Fields() {
+			if !value.IsZero() {
+				members[field.Tag.Get("json")] = recorded(value)
+			}
+		}
+		return members
+	case reflect.Slice:
+		if raw, ok := v.Interface().(json.RawMessage); ok {
+			return string(raw)
+		}
+		elements := make([]any, v.Len())
+		for i := range elements {
+			elements[i] = recorded(v.Index(i))
+		}
+		return elements
+	}
+	return v.Interface()
+}
+
 func TestDecodeRecordValues(t *testing.T) {
-	message := func(content textOrBlocks[claudeContentItem]) claudeEnvelope {
-		return claudeEnvelope{Message: messageField[claudeMessage]{value: claudeMessage{Content: content}}}
-	}
-	text := func(value string) claudeEnvelope {
-		return message(textOrBlocks[claudeContentItem]{occurrences: 1, text: value})
-	}
-	repeatedContent := func(items ...claudeContentItem) claudeRepeatedContent {
-		var record claudeRepeatedContent
-		record.Message.value.Content = items
-		return record
-	}
+	type members = map[string]any
+	type elements = []any
 	for _, test := range []struct {
 		name string
 		data string
+		into any
 		want any
 	}{
-		{"names match without regard to case", `{"TYPE":"user","IsMeta":true}`, claudeEnvelope{Type: "user", IsMeta: true}},
-		{"names match Unicode case folds", `{"timeſtamp":"now"}`, claudeEnvelope{Timestamp: "now"}},
-		{"names match after decoding escapes", `{"\u0074ype":"user"}`, claudeEnvelope{Type: "user"}},
-		{"names keep underscores", `{"is_meta":true,"isMeta_":true}`, claudeEnvelope{}},
-		{"promoted fields", `{"origin":{"kind":"human"},"parent_tool_use_id":"a","isMeta":true}`,
-			coworkEnvelope{ParentToolUseID: "a", claudeEnvelope: claudeEnvelope{IsMeta: true, claudeOriginMetadata: claudeOriginMetadata{Origin: json.RawMessage(`{"kind":"human"}`)}}}},
-		{"last scalar wins", `{"type":"user","type":"assistant","Type":"system"}`, claudeEnvelope{Type: "system"}},
-		{"null keeps an earlier scalar", `{"type":"user","type":null,"isMeta":true,"isMeta":null}`, claudeEnvelope{Type: "user", IsMeta: true}},
-		{"repeated objects merge", `{"item":{"id":"a","status":"failed"},"item":{"id":"b"},"item":null}`, codexEvent{Item: codexItem{ID: "b", Status: "failed"}}},
-		{"repeated messages replace", `{"message":{"content":"a"},"message":{}}`, claudeEnvelope{}},
-		{"repeated content counts", `{"message":{"content":[{"id":"a"}],"content":"b"}}`, message(textOrBlocks[claudeContentItem]{occurrences: 2, text: "b"})},
-		{"repeated arrays merge by position", `{"message":{"content":[{"id":"a","text":"a"},{"id":"b"}],"content":[{"id":"c"}]}}`,
-			repeatedContent(claudeContentItem{ID: "c", Text: "a"})},
-		{"elements dropped by a shorter repeat return", `{"message":{"content":[{"id":"a"},{"id":"b"}],"content":[{}],"content":[{},{}]}}`,
-			repeatedContent(claudeContentItem{ID: "a"}, claudeContentItem{ID: "b"})},
-		{"empty array clears", `{"workspace_roots":["a"],"workspace_roots":[]}`, codexWorkspace{WorkspaceRoots: []string{}}},
-		{"null array clears", `{"workspace_roots":["a"],"workspace_roots":null}`, codexWorkspace{}},
-		{"null element", `{"workspace_roots":["a",null]}`, codexWorkspace{WorkspaceRoots: []string{"a", ""}}},
-		{"null pointer clears", `{"error":{"message":"a"},"error":null}`, codexItem{}},
-		{"mistyped message", `{"type":"user","message":"text"}`, claudeEnvelope{Type: "user"}},
-		{"null message", `{"type":"user","message":null}`, claudeEnvelope{Type: "user"}},
-		{"mistyped content", `{"type":"user","message":{"content":{"a":1}}}`, claudeEnvelope{Type: "user", Message: message(textOrBlocks[claudeContentItem]{occurrences: 1}).Message}},
-		{"mistyped block discards its array", `{"type":"user","message":{"content":[{"type":"text"},{"type":[7,{}]}]}}`,
-			claudeEnvelope{Type: "user", Message: message(textOrBlocks[claudeContentItem]{occurrences: 1}).Message}},
-		{"mistyped inner block keeps outer blocks", `{"message":{"content":[{"id":"a","content":[{"text":7}]}]}}`,
-			message(textOrBlocks[claudeContentItem]{occurrences: 1, blocks: []claudeContentItem{{ID: "a", Content: textOrBlocks[textBlock]{occurrences: 1}}}})},
-		{"raw values keep their spelling", `{"payload": { "a" : [1.0, "\u0061"] } ,"type":"x"}`, codexEnvelope{Type: "x", Payload: json.RawMessage(`{ "a" : [1.0, "\u0061"] }`)}},
-		{"raw null", `{"payload":null}`, codexEnvelope{Payload: json.RawMessage(`null`)}},
-		{"integers", `{"started_at_ms":-0,"completed_at_ms":9223372036854775807}`, codexEvent{CompletedAtMS: 9223372036854775807}},
-		{"escapes", `{"message":{"content":"\"\\\/\b\f\n\r\t\u0000\u00e9\uFFFD plain text after \ud83d\ude80"}}`, text("\"\\/\b\f\n\r\t\x00é\ufffd plain text after 🚀")},
-		{"unpaired surrogates", `{"message":{"content":"\ud83d|\ude80|\ud83d\n|\ud83d\u0041|\ud83d\ud83d\ude80"}}`, text("\ufffd|\ufffd|\ufffd\n|\ufffdA|\ufffd🚀")},
-		{"invalid UTF-8", "{\"message\":{\"content\":\"a\xff\xe6\x97b \xc0\xaf\\n\xed\xa0\x80\"}}", text("a\ufffd\ufffd\ufffdb \ufffd\ufffd\n\ufffd\ufffd\ufffd")},
-		{"invalid UTF-8 in a name", "{\"type\xff\":\"a\",\"type\":\"b\"}", claudeEnvelope{Type: "b"}},
+		{"names match without regard to case", `{"TYPE":"user","IsMeta":true}`, new(claudeEnvelope), members{"type": "user", "isMeta": true}},
+		{"names match Unicode case folds", `{"timeſtamp":"now"}`, new(claudeEnvelope), members{"timestamp": "now"}},
+		{"names match after decoding escapes", `{"\u0074ype":"user"}`, new(claudeEnvelope), members{"type": "user"}},
+		{"names keep underscores", `{"is_meta":true,"isMeta_":true}`, new(claudeEnvelope), members{}},
+		{"promoted fields", `{"origin":{"kind":"human"},"parent_tool_use_id":"a","isMeta":true}`, new(coworkEnvelope),
+			members{"origin": `{"kind":"human"}`, "parent_tool_use_id": "a", "isMeta": true}},
+		{"texts that differ only in the middle", `{"type":"identical-a-identical","timestamp":"identical-b-identical"}`, new(claudeEnvelope),
+			members{"type": "identical-a-identical", "timestamp": "identical-b-identical"}},
+		{"last scalar wins", `{"type":"user","type":"assistant","Type":"system"}`, new(claudeEnvelope), members{"type": "system"}},
+		{"last value wins", `{"message":{"content":"a"},"message":{}}`, new(claudeEnvelope), members{"message": `{}`}},
+		{"null keeps an earlier scalar", `{"type":"user","type":null,"isMeta":true,"isMeta":null}`, new(claudeEnvelope), members{"type": "user", "isMeta": true}},
+		{"repeated objects merge", `{"item":{"id":"a","status":"failed"},"item":{"id":"b"},"item":null}`, new(codexEvent), members{"item": members{"id": "b", "status": "failed"}}},
+		{"repeated arrays merge by position", `{"content":[{"id":"a","text":"a"},{"id":"b"}],"content":[{"id":"c"}]}`, new(claudeAssistantMessage),
+			members{"content": elements{members{"id": "c", "text": "a"}}}},
+		{"elements dropped by a shorter repeat return", `{"content":[{"id":"a"},{"id":"b"}],"content":[{}],"content":[{},{}]}`, new(claudeAssistantMessage),
+			members{"content": elements{members{"id": "a"}, members{"id": "b"}}}},
+		{"empty array clears", `{"workspace_roots":["a"],"workspace_roots":[]}`, new(codexWorkspace), members{"workspace_roots": elements{}}},
+		{"null array clears", `{"workspace_roots":["a"],"workspace_roots":null}`, new(codexWorkspace), members{}},
+		{"null element", `{"workspace_roots":["a",null]}`, new(codexWorkspace), members{"workspace_roots": elements{"a", ""}}},
+		{"null pointer clears", `{"item":{"error":{"message":"a"},"error":null}}`, new(codexEvent), members{}},
+		{"raw values keep their spelling", `{"payload": { "a" : [1.0, "\u0061"] } ,"type":"x"}`, new(codexEnvelope), members{"type": "x", "payload": `{ "a" : [1.0, "\u0061"] }`}},
+		{"raw null", `{"payload":null}`, new(codexEnvelope), members{"payload": `null`}},
+		{"integers", `{"started_at_ms":-0,"completed_at_ms":9223372036854775807}`, new(codexEvent), members{"completed_at_ms": int64(9223372036854775807)}},
+		{"escapes", `{"message":"\"\\\/\b\f\n\r\t\u0000\u00e9\uFFFD plain text after \ud83d\ude80"}`, new(codexEvent), members{"message": "\"\\/\b\f\n\r\t\x00é\ufffd plain text after 🚀"}},
+		{"unpaired surrogates", `{"message":"\ud83d|\ude80|\ud83d\n|\ud83d\u0041|\ud83d\ud83d\ude80"}`, new(codexEvent), members{"message": "\ufffd|\ufffd|\ufffd\n|\ufffdA|\ufffd🚀"}},
+		{"invalid UTF-8", "{\"message\":\"a\xff\xe6\x97b \xc0\xaf\\n\xed\xa0\x80\"}", new(codexEvent), members{"message": "a\ufffd\ufffd\ufffdb \ufffd\ufffd\n\ufffd\ufffd\ufffd"}},
+		{"invalid UTF-8 in a name", "{\"type\xff\":\"a\",\"type\":\"b\"}", new(claudeEnvelope), members{"type": "b"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := reflect.New(reflect.TypeOf(test.want))
-			if err := decodeRecord([]byte(test.data), got.Interface()); err != nil {
-				t.Fatal(err)
+			if !decodeRecord([]byte(test.data), test.into) {
+				t.Fatal("the record does not fit")
 			}
-			if !reflect.DeepEqual(got.Elem().Interface(), test.want) {
-				t.Errorf("got %+v\nwant %+v", got.Elem(), test.want)
+			if got := recorded(resolved(t, reflect.ValueOf(test.into).Elem(), func(jsonValue) {})); !reflect.DeepEqual(got, test.want) {
+				t.Errorf("got %+v\nwant %+v", got, test.want)
 			}
 			checkAgainstReference(t, []byte(test.data))
 		})
@@ -208,30 +300,84 @@ func TestDecodeRecordValues(t *testing.T) {
 func TestDecodeRecordRejectsIntegersItCannotHold(t *testing.T) {
 	for _, number := range []string{"1.5", "1e3", "9223372036854775808", "-9223372036854775809", `"1"`, "true"} {
 		data := []byte(`{"started_at_ms":` + number + `}`)
-		if decodeRecord(data, new(codexEvent)) == nil {
+		if decodeRecord(data, new(codexEvent)) {
 			t.Errorf("decoded %s, want an error", number)
 		}
 		checkAgainstReference(t, data)
 	}
 }
 
-func TestDecodedTextOutlivesItsRecord(t *testing.T) {
-	data := []byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"path":"plan.md"}},{"type":"text","text":"line one\nline two"}]}}`)
-	var envelope claudeEnvelope
-	if err := decodeRecord(data, &envelope); err != nil {
-		t.Fatal(err)
+func TestIndexingManySmallValuesAllocatesInProportionToTheLine(t *testing.T) {
+	const values = 1 << 18
+	line := []byte("[" + strings.Repeat("0,", values-1) + "0]")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	array := new(jsonIndex).parse(line)
+	runtime.ReadMemStats(&after)
+
+	const mostPerByte = 24
+	if perByte := (after.TotalAlloc - before.TotalAlloc) / uint64(len(line)); perByte > mostPerByte {
+		t.Errorf("indexing allocated %d bytes per byte of the line, want at most %d", perByte, mostPerByte)
 	}
-	var events []event
-	envelope.events(data, event{}, make(claudeCalls), func(e event) bool {
-		events = append(events, e)
-		return true
-	})
-	clear(data)
-	if err := decodeRecord([]byte(`{"message":{"content":"other\ntext"}}`), new(claudeEnvelope)); err != nil {
-		t.Fatal(err)
+	if !array.present() {
+		t.Fatal("the line did not parse")
 	}
-	if len(events) != 2 || events[0].text != `{"path":"plan.md"}` || events[0].tool != "Read" || events[1].text != "line one\nline two" {
-		t.Errorf("events after their record was overwritten = %+v", events)
+	found := 0
+	for element := range array.elements() {
+		if string(element.raw()) != "0" {
+			t.Fatalf("element %d = %s, want 0", found, element.raw())
+		}
+		found++
+	}
+	if found != values {
+		t.Errorf("found %d elements, want %d", found, values)
+	}
+}
+
+func TestEventsOutliveTheirRecords(t *testing.T) {
+	base := t.TempDir()
+	roots := Roots{Claude: filepath.Join(base, "claude"), CodexSessions: filepath.Join(base, "codex"), Pi: filepath.Join(base, "pi")}
+	writeTranscript(t, filepath.Join(roots.Claude, "project", "claude.jsonl"), time.Now(),
+		`{"type":"user","message":{"content":"ask\tone"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"call-\u0061","name":"Re\u0061d","input":{ "path":"a\tb"}},{"type":"text","text":"say\tone"}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call-a","content":[{"text":"out\tone"},{"text":"out\ttwo"}]}]}}`,
+		`{"type":"user","message":{"content":"ASK\tTWO"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"CALL-\u0042","name":"Wr\u0069te","input":{ "path":"A\tB"}},{"type":"text","text":"SAY\tTWO"}]}}`)
+	writeTranscript(t, filepath.Join(roots.CodexSessions, "codex.jsonl"), time.Now(),
+		`{"type":"session_meta","payload":{"id":"codex"}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"say\tone"},{"text":"say\ttwo"}]}}`,
+		`{"type":"response_item","payload":{"type":"function_call","call_id":"call-\u0061","name":"re\u0061d","arguments":"{\"path\":\"a\"}"}}`,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"call-a","output":"out\tone"}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"SAY\tONE"},{"text":"SAY\tTWO"}]}}`,
+		`{"type":"response_item","payload":{"type":"function_call","call_id":"CALL-\u0042","name":"wr\u0069te","arguments":"{\"path\":\"B\"}"}}`)
+	writeTranscript(t, filepath.Join(roots.Pi, "project", "pi.jsonl"), time.Now(),
+		`{"type":"session","id":"pi"}`,
+		`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"say\tone"},{"type":"toolCall","id":"call-\u0061","name":"re\u0061d","arguments":{ "path":"a\tb"}}]}}`,
+		`{"type":"message","message":{"role":"toolResult","toolCallId":"call-\u0061","toolName":"re\u0061d","content":[{"text":"out\tone"},{"text":"out\ttwo"}]}}`,
+		`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"SAY\tTWO"},{"type":"toolCall","id":"CALL-\u0042","name":"wr\u0069te","arguments":{ "path":"A\tB"}}]}}`)
+	for id, want := range map[string][]string{
+		"claude": {
+			"||ask\tone", `call-a|Read|{"path":"a\tb"}`, "||say\tone", "call-a|Read|out\tone\nout\ttwo",
+			"||ASK\tTWO", `CALL-B|Write|{"path":"A\tB"}`, "||SAY\tTWO",
+		},
+		"codex": {
+			"||say\tone\nsay\ttwo", `call-a|read|{"path":"a"}`, "call-a|read|out\tone", "||SAY\tONE\nSAY\tTWO", `CALL-B|write|{"path":"B"}`,
+		},
+		"pi": {
+			"||say\tone", `call-a|read|{"path":"a\tb"}`, "call-a|read|out\tone\nout\ttwo", "||SAY\tTWO", `CALL-B|write|{"path":"A\tB"}`,
+		},
+	} {
+		t.Run(id, func(t *testing.T) {
+			report := readEvents(t, roots, ReadQuery{ID: id})
+
+			var got []string
+			for _, e := range report.Events {
+				got = append(got, e.CallID+"|"+e.Tool+"|"+e.Text)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("events = %q\nwant %q", got, want)
+			}
+		})
 	}
 }
 
@@ -239,14 +385,10 @@ func TestDecodeRecordMatchesReferenceOnSyntheticRecords(t *testing.T) {
 	for seed, shape := range recordShapes() {
 		for _, size := range shape.sizes {
 			data := []byte(shape.build(newSyntheticSource(uint64(seed)), size))
-			if err := shape.decode(data); err != nil {
-				t.Fatalf("%s/%s: %v", shape.harness, shape.name, err)
+			if !shape.decode(data) {
+				t.Fatalf("%s/%s: the record does not fit", shape.harness, shape.name)
 			}
 			checkAgainstReference(t, data)
-			var envelope codexEnvelope
-			if decodeRecord(data, &envelope) == nil && envelope.Payload != nil {
-				checkAgainstReference(t, envelope.Payload)
-			}
 		}
 	}
 }
@@ -261,7 +403,7 @@ func TestDecodeRecordMatchesReferenceOnGeneratedRecords(t *testing.T) {
 				g := recordGenerator{rand.New(rand.NewPCG(chunk*chunkRecords+i, 0))}
 				data := g.record()
 				checkAgainstReference(t, data)
-				if decodeRecord(data, new(claudeEnvelope)) != nil {
+				if !decodeRecord(data, new(claudeEnvelope)) {
 					rejected++
 				}
 			}
@@ -323,17 +465,13 @@ var generatedNames = sync.OnceValue(func() []string {
 	var names []string
 	var visit func(t reflect.Type)
 	visit = func(t reflect.Type) {
-		switch t.Kind() {
+		switch t = referenceType(t); t.Kind() {
 		case reflect.Pointer, reflect.Slice:
 			visit(t.Elem())
 		case reflect.Struct:
-			for _, field := range reflect.VisibleFields(t) {
-				if name := field.Tag.Get("json"); name != "" {
-					names = append(names, name)
-				}
-				if !field.Anonymous {
-					visit(field.Type)
-				}
+			for field := range t.Fields() {
+				names = append(names, field.Tag.Get("json"))
+				visit(field.Type)
 			}
 		}
 	}

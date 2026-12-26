@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/binary"
 	"math"
 	"math/bits"
 	"regexp"
@@ -58,14 +59,6 @@ func (n *needle) findIndexFrom(pattern *regexp.Regexp, text []byte, offset int) 
 	return shifted(pattern.FindIndex(text[start:]), start)
 }
 
-func (n *needle) findStringIndex(pattern *regexp.Regexp, text string) []int {
-	start := n.start(text)
-	if start < 0 {
-		return nil
-	}
-	return shifted(pattern.FindStringIndex(text[start:]), start)
-}
-
 func shifted(loc []int, start int) []int {
 	if loc != nil {
 		loc[0] += start
@@ -83,7 +76,7 @@ const (
 
 // start returns an offset from which the pattern finds the same match as in
 // the whole text, or -1 when it has no match.
-func (n *needle) start[T string | []byte](text T) int {
+func (n *needle) start(text []byte) int {
 	if n == nil {
 		return 0
 	}
@@ -109,11 +102,11 @@ func (n *needle) start[T string | []byte](text T) int {
 // the whole text when no required literal begins before offset. Assertions
 // before the literal look back one character. No match can start there because
 // the literal does not.
-func (n *needle) lookBack[T string | []byte](text T, offset int) int {
+func (n *needle) lookBack(text []byte, offset int) int {
 	if n == nil || !n.leading {
 		return 0
 	}
-	_, width := utf8.DecodeLastRuneInString(string(text[max(0, offset-utf8.UTFMax):offset]))
+	_, width := utf8.DecodeLastRune(text[max(0, offset-utf8.UTFMax):offset])
 	return offset - width
 }
 
@@ -210,7 +203,7 @@ func newTarget(l literal) target {
 // find returns where the literal first begins or -1. It gives up before
 // comparing places that only look like the literal costs more than the regexp
 // would, and returns an offset before which the literal does not begin.
-func (t *target) find[T string | []byte](text T) int {
+func (t *target) find(text []byte) int {
 	total := 0
 	for at := t.anchor.next(text, 0); at >= 0; at = t.anchor.next(text, at+1) {
 		begin, compared := t.begin(text, at)
@@ -227,7 +220,7 @@ func (t *target) find[T string | []byte](text T) int {
 
 // begin returns where the literal begins if its anchor is at at, or -1, and how
 // many characters it compared.
-func (t *target) begin[T string | []byte](text T, at int) (begin, compared int) {
+func (t *target) begin(text []byte, at int) (begin, compared int) {
 	begin = at - t.offset
 	if begin < 0 {
 		return -1, 1
@@ -272,7 +265,7 @@ type anchor struct {
 
 // next returns the first such place at or after from, or -1. It is the scan
 // that a vectorized version would replace.
-func (a *anchor) next[T string | []byte](text T, from int) int {
+func (a *anchor) next(text []byte, from int) int {
 	const low, high = 0x0101010101010101, 0x8080808080808080
 	far := text[min(a.gap, len(text)):]
 	near := text[:len(far)]
@@ -280,7 +273,8 @@ func (a *anchor) next[T string | []byte](text T, from int) int {
 	farMask, farValue := uint64(a.far.mask)*low, uint64(a.far.value)*low
 	i := from
 	for ; i <= len(far)-8; i += 8 {
-		differences := ((word(near[i:i+8]) | nearMask) ^ nearValue) | ((word(far[i:i+8]) | farMask) ^ farValue)
+		nearWord, farWord := binary.LittleEndian.Uint64(near[i:i+8]), binary.LittleEndian.Uint64(far[i:i+8])
+		differences := ((nearWord | nearMask) ^ nearValue) | ((farWord | farMask) ^ farValue)
 		if zeros := (differences - low) &^ differences & high; zeros != 0 {
 			return i + bits.TrailingZeros64(zeros)/8
 		}
@@ -291,12 +285,6 @@ func (a *anchor) next[T string | []byte](text T, from int) int {
 		}
 	}
 	return -1
-}
-
-func word[T string | []byte](b T) uint64 {
-	_ = b[7]
-	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
-		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
 }
 
 // byteSet holds the bytes that equal value once the bits of mask are set.

@@ -2,6 +2,9 @@ package session
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -13,8 +16,8 @@ func BenchmarkDecodeRecord(b *testing.B) {
 				b.SetBytes(int64(len(data)))
 				b.ReportAllocs()
 				for b.Loop() {
-					if err := shape.decode(data); err != nil {
-						b.Fatal(err)
+					if !shape.decode(data) {
+						b.Fatal("the record does not fit")
 					}
 				}
 			})
@@ -22,25 +25,40 @@ func BenchmarkDecodeRecord(b *testing.B) {
 	}
 }
 
-// BenchmarkDecodeTranscript decodes mixed records, which defeats the branch
-// prediction that decoding one record over and over enjoys.
-func BenchmarkDecodeTranscript(b *testing.B) {
-	for _, harness := range []string{"claude", "cowork", "codex", "pi"} {
-		b.Run(harness, func(b *testing.B) {
-			records := syntheticTranscript(harness, 1)
-			size := 0
-			for _, record := range records {
-				size += len(record.data)
-			}
-			b.SetBytes(int64(size))
-			b.ReportAllocs()
-			for b.Loop() {
-				for _, record := range records {
-					if err := record.decode(record.data); err != nil {
-						b.Fatal(err)
+// BenchmarkScanTranscript scans mixed records, which defeats the branch
+// prediction that decoding one record over and over enjoys. A scan costs less
+// when the texts of its events go unread.
+func BenchmarkScanTranscript(b *testing.B) {
+	for _, test := range []struct {
+		harness string
+		adapter adapter
+	}{
+		{"claude", claudeAdapter{}},
+		{"cowork", coworkAdapter{}},
+		{"codex", codexAdapter{}},
+		{"pi", piAdapter{}},
+	} {
+		transcript := strings.Join(syntheticTranscript(test.harness, 1), "\n")
+		path := filepath.Join(b.TempDir(), "session.jsonl")
+		if err := os.WriteFile(path, []byte(transcript), 0o644); err != nil {
+			b.Fatal(err)
+		}
+		for _, texts := range []string{"unread", "read"} {
+			b.Run(test.harness+"/"+texts, func(b *testing.B) {
+				b.SetBytes(int64(len(transcript)))
+				b.ReportAllocs()
+				for b.Loop() {
+					malformed, err := test.adapter.scan(path, func(e event) bool {
+						if texts == "read" {
+							e.text.decode()
+						}
+						return true
+					})
+					if malformed != 0 || err != nil {
+						b.Fatal(malformed, err)
 					}
 				}
-			}
-		})
+			})
+		}
 	}
 }

@@ -7,9 +7,6 @@ import (
 	"unicode/utf8"
 )
 
-// maxJSONDepth is the nesting limit of encoding/json.
-const maxJSONDepth = 10000
-
 // The scanning functions take an offset into data and return the offset after
 // what they consumed, or a negative offset when it is malformed.
 
@@ -20,103 +17,12 @@ func skipSpace(data []byte, i int) int {
 	return i
 }
 
-func hasLiteral(data []byte, i int, literal string) bool {
-	return len(data)-i >= len(literal) && string(data[i:i+len(literal)]) == literal
-}
-
-// skipValue validates the value at offset i, which sits inside depth
-// containers. It accepts repeated names and invalid UTF-8.
-func skipValue(data []byte, i, depth int) int {
-	if i >= len(data) {
-		return -1
-	}
-	switch data[i] {
-	case '"':
-		end, _, _ := scanString(data, i+1)
-		return end
-	case '{':
-		return skipObject(data, i, depth)
-	case '[':
-		return skipArray(data, i, depth)
-	case 't':
-		return skipLiteral(data, i, "true")
-	case 'f':
-		return skipLiteral(data, i, "false")
-	case 'n':
-		return skipLiteral(data, i, "null")
-	}
-	return skipNumber(data, i)
-}
-
 func skipLiteral(data []byte, i int, literal string) int {
-	if !hasLiteral(data, i, literal) {
+	end := i + len(literal)
+	if end > len(data) || string(data[i:end]) != literal {
 		return -1
 	}
-	return i + len(literal)
-}
-
-func skipObject(data []byte, i, depth int) int {
-	if depth == maxJSONDepth {
-		return -1
-	}
-	i = skipSpace(data, i+1)
-	if i < len(data) && data[i] == '}' {
-		return i + 1
-	}
-	for {
-		if i >= len(data) || data[i] != '"' {
-			return -1
-		}
-		if i, _, _ = scanString(data, i+1); i < 0 {
-			return -1
-		}
-		i = skipSpace(data, i)
-		if i >= len(data) || data[i] != ':' {
-			return -1
-		}
-		if i = skipValue(data, skipSpace(data, i+1), depth+1); i < 0 {
-			return -1
-		}
-		i = skipSpace(data, i)
-		if i >= len(data) {
-			return -1
-		}
-		switch data[i] {
-		case ',':
-			i = skipSpace(data, i+1)
-		case '}':
-			return i + 1
-		default:
-			return -1
-		}
-	}
-}
-
-func skipArray(data []byte, i, depth int) int {
-	if depth == maxJSONDepth {
-		return -1
-	}
-	i = skipSpace(data, i+1)
-	if i < len(data) && data[i] == ']' {
-		return i + 1
-	}
-	for {
-		if i = skipValue(data, i, depth+1); i < 0 {
-			return -1
-		}
-		i = skipSpace(data, i)
-		if i >= len(data) {
-			return -1
-		}
-		switch data[i] {
-		case ',':
-			i = skipSpace(data, i+1)
-		case ']':
-			return i + 1
-		default:
-			return -1
-		}
-	}
+	return end
 }
 
 func skipNumber(data []byte, i int) int {

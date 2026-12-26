@@ -586,7 +586,7 @@ func TestExcerptWindowsAroundMatch(t *testing.T) {
 	text := strings.Repeat("界", 167) + " NEEDLE " + strings.Repeat("界", 167)
 	pattern := regexp.MustCompile("NEEDLE")
 
-	got := excerpt(text, pattern.FindStringIndex(text))
+	got := excerpt([]byte(text), pattern.FindStringIndex(text))
 
 	if !utf8.ValidString(got) || !strings.Contains(got, "NEEDLE") {
 		t.Fatalf("excerpt = %q, want valid UTF-8 containing the match", got)

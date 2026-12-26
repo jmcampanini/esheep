@@ -98,7 +98,8 @@ func joinRoles(roles []Role) string {
 // event is one interpreted transcript record component. structured marks a
 // tool call whose text its grammar records as JSON arguments rather than as
 // plain text such as a script. textless names the types of a tool result's
-// recorded content blocks that text does not carry.
+// recorded content blocks that text does not carry. An event's text is valid
+// only until the scan visits the next event.
 type event struct {
 	callID       string
 	failed       bool
@@ -110,10 +111,20 @@ type event struct {
 	sandbox      *Sandbox
 	structured   bool
 	subagent     bool
-	text         string
+	text         recordedText
 	textless     []string
 	timestamp    time.Time
 	tool         string
+}
+
+// input returns the arguments of a structured call, or the zero jsonValue when
+// its text is not one JSON value.
+func (e *event) input() jsonValue {
+	if line, ok := e.text.(jsonLine); ok {
+		return jsonValue(line)
+	}
+	text, _ := e.text.(jsonText)
+	return text.parse()
 }
 
 // Session is metadata about one historical session transcript. Path is the
@@ -650,17 +661,17 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 		if len(pending) > 0 {
 			pending.observe(e, result.hits, query.Sandbox)
 		}
-		hit, ok := matchEvent(e, query)
-		if !ok {
-			return true
-		}
 		undated := filter.hasPeriod() && e.timestamp.IsZero()
 		if filter.hasPeriod() && !undated && !filter.contains(e.timestamp) {
 			return true
 		}
+		hit, ok := matchEvent(&e, query)
+		if !ok {
+			return true
+		}
 		hit.position = position
 		if capture != nil && !undated && pending.mayMatch(&hit, query, entry.session.Harness, len(result.hits)) {
-			hit.setText(e.text, capture.MaxBytes)
+			hit.setText(e.text.decode(), capture.MaxBytes)
 		}
 		result.hits = append(result.hits, hit)
 		return true
@@ -695,9 +706,9 @@ func scanRaw(path string, query SearchQuery, capture *TextCapture) ([]Hit, error
 			start = lineStart + len(data) + 1
 			data = bytes.TrimRight(data, "\r")
 			loc := query.needle.findIndexFrom(query.Pattern, data, min(candidate-lineStart, len(data)))
-			if hit, text, ok := rawHit(line, data, loc); ok {
+			if hit, ok := rawHit(line, data, loc); ok {
 				if capture != nil {
-					hit.setText(text, capture.MaxBytes)
+					hit.setText(data, capture.MaxBytes)
 				}
 				hits = append(hits, hit)
 			}
@@ -706,12 +717,11 @@ func scanRaw(path string, query SearchQuery, capture *TextCapture) ([]Hit, error
 	return hits, err
 }
 
-func rawHit(line int, data []byte, loc []int) (Hit, string, bool) {
+func rawHit(line int, data []byte, loc []int) (Hit, bool) {
 	if loc == nil {
-		return Hit{}, "", false
+		return Hit{}, false
 	}
-	text := string(data)
-	return Hit{Excerpt: excerpt(text, loc), Kind: KindRaw, Line: line, Origin: EventOrigin{Kind: EventOriginUnknown}, Role: RoleRaw, position: line}, text, true
+	return Hit{Excerpt: excerpt(data, loc), Kind: KindRaw, Line: line, Origin: EventOrigin{Kind: EventOriginUnknown}, Role: RoleRaw, position: line}, true
 }
 
 func (q SearchQuery) matchesSandbox(s *Sandbox) bool {
@@ -725,7 +735,7 @@ func (q SearchQuery) matchesEscalation(s *Sandbox) bool {
 	return !q.EscalationRequested || (s != nil && s.EscalationRequested != nil && *s.EscalationRequested)
 }
 
-func matchEvent(e event, query SearchQuery) (Hit, bool) {
+func matchEvent(e *event, query SearchQuery) (Hit, bool) {
 	if query.Sandbox != "" || query.EscalationRequested {
 		if e.sandbox == nil || (!query.ErrorsOnly && e.kind != KindToolCall) {
 			return Hit{}, false
@@ -740,14 +750,14 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 	if query.ErrorsOnly && !e.failed {
 		return Hit{}, false
 	}
-	text, loc, ok := query.matchText(e)
+	found, ok := query.matchText(e)
 	if !ok {
 		return Hit{}, false
 	}
 	return Hit{
 		CallID:       e.callID,
 		Error:        e.failed,
-		Excerpt:      excerpt(text, loc),
+		Excerpt:      found,
 		Kind:         e.kind,
 		Line:         e.line,
 		Origin:       e.origin,
@@ -760,21 +770,32 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 }
 
 // matchText applies the pattern and argument filters to an event. It returns
-// the text to excerpt and the pattern's location in it.
-func (q SearchQuery) matchText(e event) (string, []int, bool) {
+// an excerpt of the text around the pattern's match.
+func (q SearchQuery) matchText(e *event) (string, bool) {
 	if q.Pattern == nil && len(q.Args) == 0 {
-		return e.text, nil, true
+		return excerpt(e.text.decode(), nil), true
 	}
 	if e.structured {
-		if m, ok := q.matchInput(e.text); ok {
-			return m.text, m.loc, m.matched()
+		if input := e.input(); input.present() {
+			m := q.matchInput(input)
+			if !m.matched() {
+				return "", false
+			}
+			if q.Pattern == nil {
+				return excerpt(e.text.decode(), nil), true
+			}
+			return m.excerpt, true
 		}
 	}
 	if len(q.Args) != 0 {
-		return "", nil, false
+		return "", false
 	}
-	loc := q.needle.findStringIndex(q.Pattern, e.text)
-	return e.text, loc, loc != nil
+	text := e.text.decode()
+	loc := q.needle.findIndex(q.Pattern, text)
+	if loc == nil {
+		return "", false
+	}
+	return excerpt(text, loc), true
 }
 
 // collect discovers, describes, filters, and orders the sessions in scope and
@@ -1041,7 +1062,7 @@ func (s Session) SortTime() time.Time {
 
 // excerpt returns a single-line window of text around the match location,
 // with whitespace collapsed. A nil location windows the beginning.
-func excerpt(text string, loc []int) string {
+func excerpt(text []byte, loc []int) string {
 	const before, width = 40, 160
 	start := 0
 	if loc != nil && loc[0] > before {
@@ -1054,7 +1075,7 @@ func excerpt(text string, loc []int) string {
 	for end < len(text) && !utf8.RuneStart(text[end]) {
 		end++
 	}
-	window := strings.Join(strings.Fields(text[start:end]), " ")
+	window := strings.Join(strings.Fields(string(text[start:end])), " ")
 	if start > 0 {
 		window = "…" + window
 	}

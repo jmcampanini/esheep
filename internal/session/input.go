@@ -1,11 +1,8 @@
 package session
 
 import (
-	"bytes"
-	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,88 +101,68 @@ func cutInputIndex(rest string) (int, string, error) {
 
 // inputMatcher evaluates a query in one pass over a call's structured input.
 // The pattern sees every object key and scalar on its own, decoded and in
-// document order; text and loc hold the first scalar it matches, or the first
-// key when it matches no scalar.
+// document order; excerpt shows the first scalar it matches, or the first key
+// when it matches no scalar.
 type inputMatcher struct {
-	decoder   *jsontext.Decoder
-	held      []bool
-	loc       []int
-	path      []inputStep
-	query     SearchQuery
-	text      string
-	valueText bool
+	excerpt    string
+	found      bool
+	foundValue bool
+	held       []bool
+	path       []inputStep
+	query      SearchQuery
 }
 
-// matchInput reports false when input is not one JSON value.
-func (q SearchQuery) matchInput(input string) (inputMatcher, bool) {
-	m := inputMatcher{
-		decoder: jsontext.NewDecoder(bytes.NewBufferString(input), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)),
-		held:    make([]bool, len(q.Args)),
-		query:   q,
-		text:    input,
-	}
-	if m.visitValue() != nil {
-		return m, false
-	}
-	_, err := m.decoder.ReadToken()
-	return m, errors.Is(err, io.EOF)
+func (q SearchQuery) matchInput(input jsonValue) inputMatcher {
+	m := inputMatcher{held: make([]bool, len(q.Args)), query: q}
+	m.visit(input)
+	return m
 }
 
 func (m *inputMatcher) matched() bool {
-	return (m.query.Pattern == nil || m.loc != nil) && !slices.Contains(m.held, false)
+	return (m.query.Pattern == nil || m.found) && !slices.Contains(m.held, false)
 }
 
-func (m *inputMatcher) visitValue() error {
-	token, err := m.decoder.ReadToken()
-	if err != nil {
-		return err
-	}
-	switch token.Kind() {
+func (m *inputMatcher) visit(value jsonValue) {
+	switch value.kind() {
 	case '{':
-		for m.decoder.PeekKind() != '}' {
-			name, err := m.decoder.ReadToken()
-			if err != nil {
-				return err
-			}
-			key := name.String()
-			m.find(key, false)
-			if err := m.visitChild(inputStep{key: key}); err != nil {
-				return err
-			}
+		for name, member := range value.members() {
+			m.find(name.decode(), false)
+			m.visitChild(inputStep{key: name.String()}, member)
 		}
-		_, err = m.decoder.ReadToken()
 	case '[':
-		for index := 0; m.decoder.PeekKind() != ']'; index++ {
-			if err := m.visitChild(inputStep{index: index, indexed: true}); err != nil {
-				return err
-			}
+		index := 0
+		for element := range value.elements() {
+			m.visitChild(inputStep{index: index, indexed: true}, element)
+			index++
 		}
-		_, err = m.decoder.ReadToken()
 	case 'n':
+	case '"':
+		m.visitScalar(value.asText().decode())
 	default:
-		text := token.String()
-		m.find(text, true)
-		for i, arg := range m.query.Args {
-			if text == arg.value && slices.Equal(m.path, arg.path) {
-				m.held[i] = true
-			}
+		m.visitScalar(value.raw())
+	}
+}
+
+func (m *inputMatcher) visitChild(step inputStep, value jsonValue) {
+	m.path = append(m.path, step)
+	m.visit(value)
+	m.path = m.path[:len(m.path)-1]
+}
+
+func (m *inputMatcher) visitScalar(text []byte) {
+	m.find(text, true)
+	for i, arg := range m.query.Args {
+		if string(text) == arg.value && slices.Equal(m.path, arg.path) {
+			m.held[i] = true
 		}
 	}
-	return err
 }
 
-func (m *inputMatcher) visitChild(step inputStep) error {
-	m.path = append(m.path, step)
-	err := m.visitValue()
-	m.path = m.path[:len(m.path)-1]
-	return err
-}
-
-func (m *inputMatcher) find(text string, value bool) {
-	if m.query.Pattern == nil || m.valueText || (m.loc != nil && !value) {
+func (m *inputMatcher) find(text []byte, value bool) {
+	if m.query.Pattern == nil || m.foundValue || (m.found && !value) {
 		return
 	}
-	if loc := m.query.needle.findStringIndex(m.query.Pattern, text); loc != nil {
-		m.loc, m.text, m.valueText = loc, text, value
+	if loc := m.query.needle.findIndex(m.query.Pattern, text); loc != nil {
+		m.excerpt, m.found, m.foundValue = excerpt(text, loc), true, value
 	}
 }

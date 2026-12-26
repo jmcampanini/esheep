@@ -61,13 +61,15 @@ func (calls claudeCalls) resultSandbox(id string, flag json.RawMessage) *Sandbox
 	return result
 }
 
-func claudeSandbox(input json.RawMessage) *Sandbox {
+type claudeSandboxArgs struct {
+	Command jsonText        `json:"command"`
+	Disable json.RawMessage `json:"dangerouslyDisableSandbox"`
+}
+
+func claudeSandbox(input jsonValue) *Sandbox {
 	s := &Sandbox{Execution: SandboxUnknown}
-	var args struct {
-		Command string          `json:"command"`
-		Disable json.RawMessage `json:"dangerouslyDisableSandbox"`
-	}
-	if json.Unmarshal(input, &args) == nil && args.Command != "" {
+	var args claudeSandboxArgs
+	if input.decode(&args) && !args.Command.empty() {
 		switch string(args.Disable) {
 		case "", "false":
 			s.EscalationRequested = new(false)
@@ -78,19 +80,21 @@ func claudeSandbox(input json.RawMessage) *Sandbox {
 	return s
 }
 
-func codexSandbox(name, input, policy string) *Sandbox {
+type codexSandboxArgs struct {
+	Permissions json.RawMessage `json:"sandbox_permissions"`
+	Escalate    json.RawMessage `json:"with_escalated_permissions"`
+	Command     json.RawMessage `json:"command"`
+	Cmd         jsonText        `json:"cmd"`
+}
+
+func codexSandbox(name string, input jsonText, policy string) *Sandbox {
 	switch name {
 	case "exec":
-		return scriptSandbox(input, policy)
+		return scriptSandbox(string(input.decode()), policy)
 	case "exec_command", "shell", "shell_command":
 		s := &Sandbox{Policy: policy, Execution: SandboxUnknown}
-		var args struct {
-			Permissions json.RawMessage `json:"sandbox_permissions"`
-			Escalate    json.RawMessage `json:"with_escalated_permissions"`
-			Command     json.RawMessage `json:"command"`
-			Cmd         string          `json:"cmd"`
-		}
-		if json.Unmarshal([]byte(input), &args) == nil && (args.Command != nil || args.Cmd != "") {
+		var args codexSandboxArgs
+		if input.parse().decode(&args) && (args.Command != nil || !args.Cmd.empty()) {
 			switch string(args.Permissions) {
 			case `"require_escalated"`:
 				s.EscalationRequested = new(true)
