@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -270,7 +272,7 @@ func TestReadSelectsLinesWithEventContext(t *testing.T) {
 	}
 }
 
-func TestReadFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
+func TestReadFailsWhenNoSelectedLineReturnsAnEvent(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "-proj", "session.jsonl")
 	writeTranscript(t, path, time.Now(),
@@ -290,7 +292,7 @@ func TestReadFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
 		{name: "past the end", lines: []LineRange{{4, 9}}, want: "on line 4-9 (past the end; the transcript ends at line 3)"},
 		{name: "open range past the end", lines: []LineRange{{4, LastLine}}, want: "on line 4- (past the end; the transcript ends at line 3)"},
 		{name: "open range over undecoded lines", lines: []LineRange{{2, LastLine}}, want: "on line 2- (not a decoded event, and the transcript ends at line 3; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines)"},
-		{name: "one of several", lines: []LineRange{{1, 1}, {2, 3}, {7, 7}}, want: "on line 2-3 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines), 7 (past the end; the transcript ends at line 3)"},
+		{name: "several values that all select nothing", lines: []LineRange{{2, 3}, {7, 7}}, want: "on line 2-3 (not a decoded event; 'sessions search <pattern> --raw --subagents --id <id>' matches such lines), 7 (past the end; the transcript ends at line 3)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			report, err := Read(context.Background(), Roots{Claude: root}, ReadQuery{Context: 2, ID: "session", Lines: test.lines})
@@ -298,8 +300,8 @@ func TestReadFailsWhenASelectedLineReturnsNoEvent(t *testing.T) {
 			if err == nil || !strings.HasSuffix(err.Error(), test.want) {
 				t.Fatalf("Read() error = %v, want ending %q", err, test.want)
 			}
-			if len(report.Events) != 0 {
-				t.Errorf("events = %+v, want none beside a failure", report.Events)
+			if len(report.Events) != 0 || report.Partial {
+				t.Errorf("events = %+v, partial = %t, want none beside a failure", report.Events, report.Partial)
 			}
 		})
 	}
@@ -341,17 +343,180 @@ func TestReadRejectsIDsThatDoNotNameOneSession(t *testing.T) {
 	writeTranscript(t, second, time.Now(), `{"type":"user","message":{"content":"copied"}}`)
 
 	absent, err := Read(context.Background(), roots, ReadQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}})
-	if err == nil || !strings.Contains(err.Error(), `no session has ID "11111111-aaaa"`) || !strings.Contains(err.Error(), "--script-calls") || len(absent.Events) != 0 {
-		t.Errorf("Read(ID prefix) = %d events, error %v; want a no-session failure that names --script-calls", len(absent.Events), err)
-	}
-	if _, err := Read(context.Background(), roots, ReadQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}, ScriptCalls: true}); err == nil || !strings.Contains(err.Error(), `no session has ID "11111111-aaaa"`) || strings.Contains(err.Error(), "--script-calls") {
-		t.Errorf("Read(ID prefix, script calls) error = %v; want a no-session failure that leaves out the flag already passed", err)
+	if err == nil || err.Error() != `no session has ID "11111111-aaaa"; 'sessions list --subagents' prints the IDs` || len(absent.Events) != 0 {
+		t.Errorf("Read(ID prefix) = %d events, error %v; want a no-session failure", len(absent.Events), err)
 	}
 
 	shared, err := Read(context.Background(), roots, ReadQuery{ID: "11111111-aaaa-bbbb-cccc-222222222222", Lines: []LineRange{{1, 1}}})
-	if err == nil || !strings.Contains(err.Error(), "names 2 transcripts") || !strings.Contains(err.Error(), first) || !strings.Contains(err.Error(), second) || len(shared.Events) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "names 2 transcripts, so read cannot choose one; pass --path with one of these: "+second+", "+first) || len(shared.Events) != 0 {
 		t.Errorf("Read(shared ID) = %d events, error %v; want a failure naming both transcripts", len(shared.Events), err)
 	}
+}
+
+func TestReadReturnsTheLinesThatExistBesideMissingOnes(t *testing.T) {
+	base := t.TempDir()
+	roots := Roots{ClaudeCowork: filepath.Join(base, "cowork"), CodexSessions: filepath.Join(base, "codex")}
+	writeTranscript(t, filepath.Join(roots.ClaudeCowork, "scope", "group", "local_main", "audit.jsonl"), time.Now(),
+		`{"type":"user","message":{"content":"one"}}`,
+		`{"type":"user","message":{"content":"two"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"reply"}]}}`,
+		`{"type":"user","parent_tool_use_id":"call","message":{"content":"child prompt"}}`,
+		`{"type":"assistant","parent_tool_use_id":"call","message":{"content":[{"type":"text","text":"child reply"}]}}`,
+		`{"type":"mode"}`,
+		`{"type":"user","message":{"content":"three"}}`,
+		`{"type":"mode"}`,
+	)
+	writeTranscript(t, filepath.Join(roots.CodexSessions, "items.jsonl"), time.Now(),
+		`{"type":"session_meta","payload":{"id":"items"}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-1","command":["true"],"status":"completed","aggregated_output":"ok"}}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"script","name":"exec","input":"run"}}`,
+		`{"type":"event_msg","payload":{"type":"user_message","message":"thanks"}}`,
+	)
+	const raw = "'sessions search <pattern> --raw --subagents --id <id>' matches such lines"
+
+	for _, test := range []struct {
+		missing []MissingLines
+		name    string
+		query   ReadQuery
+		texts   []string
+		valid   []LineRange
+	}{
+		{
+			name:  "Cowork reasons keep the order given",
+			query: ReadQuery{Context: 1, ID: "local_main", Lines: []LineRange{{20, LastLine}, {7, 7}, {3, 3}, {6, 6}, {4, 5}, {1, 1}, {5, 5}, {8, 9}, {6, 6}}, Roles: []Role{RoleUser}},
+			valid: []LineRange{{7, 7}, {1, 1}},
+			texts: []string{"one", "two", "three"},
+			missing: []MissingLines{
+				{Lines: "20-", Reason: "past-end", Message: "past the end; the transcript ends at line 8"},
+				{Lines: "3", Reason: "needs-role", Message: "only events of other roles; add --role assistant"},
+				{Lines: "6", Reason: "not-decoded", Message: "not a decoded event; " + raw},
+				{Lines: "4-5", Reason: "needs-subagents", Message: "child activity; add --subagents"},
+				{Lines: "5", Reason: "needs-subagents-and-role", Message: "child activity of other roles; add --subagents and --role assistant"},
+				{Lines: "8-9", Reason: "not-decoded-and-past-end", Message: "not a decoded event, and the transcript ends at line 8; " + raw},
+				{Lines: "6", Reason: "not-decoded", Message: "not a decoded event; " + raw},
+			},
+		},
+		{
+			name:    "script's call",
+			query:   ReadQuery{ID: "items", Lines: []LineRange{{2, 2}, {3, 4}}},
+			valid:   []LineRange{{3, 4}},
+			texts:   []string{"run", "thanks"},
+			missing: []MissingLines{{Lines: "2", Reason: "needs-script-calls", Message: "a script's call; add --script-calls"}},
+		},
+		{
+			name:    "script's call of another role",
+			query:   ReadQuery{ID: "items", Lines: []LineRange{{2, 2}, {4, 4}}, Roles: []Role{RoleUser}},
+			valid:   []LineRange{{4, 4}},
+			texts:   []string{"thanks"},
+			missing: []MissingLines{{Lines: "2", Reason: "needs-script-calls-and-role", Message: "a script's call of another role; add --script-calls and --role tool"}},
+		},
+		{
+			name:    "capped",
+			query:   ReadQuery{ID: "local_main", Lines: []LineRange{{1, 3}, {99, 99}}, MaxBytes: 1},
+			valid:   []LineRange{{1, 3}},
+			texts:   []string{"one"},
+			missing: []MissingLines{{Lines: "99", Reason: "past-end", Message: "past the end; the transcript ends at line 8"}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := readEvents(t, roots, test.query)
+			alone := test.query
+			alone.Lines = test.valid
+			want := readEvents(t, roots, alone)
+
+			if !slices.Equal(eventTexts(got.Events), test.texts) {
+				t.Errorf("texts = %q, want %q", eventTexts(got.Events), test.texts)
+			}
+			if !got.Partial || !slices.Equal(got.MissingLines, test.missing) {
+				t.Errorf("partial = %t, missing = %+v, want %+v", got.Partial, got.MissingLines, test.missing)
+			}
+			if want.Partial || len(want.MissingLines) != 0 {
+				t.Errorf("valid lines alone: partial = %t, missing = %+v, want neither", want.Partial, want.MissingLines)
+			}
+			want.Partial, want.MissingLines = got.Partial, got.MissingLines
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Read() = %+v, want what the valid lines alone return: %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestReadPathSelectsAmongDiscoveredTranscripts(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "claude")
+	first := filepath.Join(root, "a", "shared.jsonl")
+	second := filepath.Join(root, "b", "shared.jsonl")
+	only := filepath.Join(root, "a", "only.jsonl")
+	outside := filepath.Join(base, "elsewhere", "shared.jsonl")
+	for path, text := range map[string]string{first: "from a", second: "from b", only: "from only", outside: "from outside"} {
+		writeTranscript(t, path, time.Now(), claudeUserLine(t, text))
+	}
+	alias := filepath.Join(base, "alias.jsonl")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Fatal(err)
+	}
+	oneOf := " is not a discovered transcript with ID \"shared\"; pass one of these: " + first + ", " + second
+
+	for _, test := range []struct {
+		id, name, path, text, want string
+	}{
+		{name: "first of two", id: "shared", path: first, text: "from a"},
+		{name: "second of two", id: "shared", path: second, text: "from b"},
+		{name: "the only one", id: "only", path: only, text: "from only"},
+		{name: "readable file outside the roots", id: "shared", path: outside, want: oneOf},
+		{name: "file that does not exist", id: "shared", path: outside + ".gone", want: oneOf},
+		{name: "symlink to a candidate", id: "shared", path: alias, want: oneOf},
+		{name: "another spelling of a candidate", id: "shared", path: root + "/./a/shared.jsonl", want: oneOf},
+		{name: "discovered transcript with another ID", id: "shared", path: only, want: oneOf},
+		{name: "unique ID with another path", id: "only", path: first, want: ` is not a discovered transcript with ID "only"; pass one of these: ` + only},
+		{name: "ID that names none", id: "absent", path: first, want: ` is not a discovered transcript with ID "absent"; no discovered transcript has that ID`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			report, err := Read(t.Context(), Roots{Claude: root}, ReadQuery{ID: test.id, Path: test.path})
+
+			if test.want == "" {
+				if err != nil || report.Session.Path != test.path || !slices.Equal(eventTexts(report.Events), []string{test.text}) {
+					t.Errorf("Read() = %q from %q, error %v; want %q from %q", eventTexts(report.Events), report.Session.Path, err, test.text, test.path)
+				}
+				return
+			}
+			if err == nil || err.Error() != "--path "+strconv.Quote(test.path)+test.want || len(report.Events) != 0 || report.Session.Path != "" {
+				t.Errorf("Read() = %+v, error %v; want no session and %q", report, err, test.want)
+			}
+		})
+	}
+}
+
+func TestReadSaysWhatTheScanSawOfAnIDItCannotRead(t *testing.T) {
+	root := t.TempDir()
+	empty := filepath.Join(root, "empty.jsonl")
+	broken := filepath.Join(root, "broken.jsonl.zst")
+	writeTranscript(t, empty, time.Now(),
+		`{"type":"session_meta","payload":{"id":"empty","originator":"codex_work_desktop"}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-1","command":["true"],"status":"completed","aggregated_output":"ok"}}}`)
+	roots := Roots{CodexSessions: root}
+	const incomplete = "; the scan was incomplete, so a transcript it missed may have the ID"
+	check := func(name string, query ReadQuery, want string) {
+		t.Helper()
+		if report, err := Read(t.Context(), roots, query); err == nil || err.Error() != want || len(report.Events) != 0 {
+			t.Errorf("%s: %d events, error %v; want %q", name, len(report.Events), err, want)
+		}
+	}
+
+	const noConversation = "has no saved conversation event; --script-calls also reads the calls its scripts ran"
+	check("no conversation", ReadQuery{ID: "empty"}, `ID "empty" names no session that can be read: `+empty+" ("+noConversation+")")
+	check("no conversation at the path", ReadQuery{ID: "empty", Path: empty}, "transcript "+strconv.Quote(empty)+` carries ID "empty" but `+noConversation)
+	if report, err := Read(t.Context(), roots, ReadQuery{ID: "empty", ScriptCalls: true}); err != nil || len(report.Events) == 0 {
+		t.Errorf("Read(script calls) = %d events, error %v; want the calls the failure pointed at", len(report.Events), err)
+	}
+
+	writeFile(t, broken, time.Now(), append(compressTranscript(t, `{"type":"session_meta","payload":{"id":"broken"}}`), "damage"...))
+	check("unreadable", ReadQuery{ID: "broken"}, `ID "broken" names no session that can be read: `+broken+" (could not be read)"+incomplete)
+	check("unreadable at the path", ReadQuery{ID: "broken", Path: broken}, "transcript "+strconv.Quote(broken)+` carries ID "broken" but could not be read`)
+
+	writeFile(t, broken, time.Now(), []byte("damage"))
+	check("incomplete scan", ReadQuery{ID: "absent"}, `ID "absent" was not seen, but the scan was incomplete, so it may exist; the diagnostics name what could not be read`)
+	check("incomplete scan with a path", ReadQuery{ID: "absent", Path: broken}, "the scan was incomplete, so it could not confirm that --path "+strconv.Quote(broken)+` has ID "absent"; the diagnostics name what could not be read`)
 }
 
 func TestReadIsIncompleteWhenATranscriptThatCouldCarryTheIDIsUnreadable(t *testing.T) {

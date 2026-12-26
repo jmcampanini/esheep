@@ -66,7 +66,14 @@ portion scanned.
 
 List JSON also contains "matched_sessions", counting every session that
 passes the filters before --limit, and "omitted_sessions", the ones --limit
-left out, 0 without it.`,
+left out, 0 without it.
+
+"searched_sessions" counts the sessions that passed every file and session
+filter and, under a period, were scanned for an event in it without a read
+error. Without a period it equals "matched_sessions". Text output ends with
+the matched and searched counts, after the lines for requested IDs.
+
+` + sessionRequestedIDsHelp,
 		Example: `  esheep sessions list --since 7d --limit 20
   esheep sessions list --since 2026-01-02T09:00:00Z --until 2026-01-02T17:30:00Z
   esheep sessions list --exclude-id SESSION_ID,OTHER_ID --limit 5 --json`,

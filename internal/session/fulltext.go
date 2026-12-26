@@ -86,6 +86,9 @@ func (r SearchReport) ReadText(ctx context.Context, query SearchQuery, maxBytes 
 	if ctx.Err() != nil {
 		report.Complete = false
 	}
+	if !report.Complete {
+		report.RequestedIDs = withUnseenUnknown(r.RequestedIDs)
+	}
 	return report
 }
 

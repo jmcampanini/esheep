@@ -566,7 +566,7 @@ func TestSearchAllCapsTextPerHit(t *testing.T) {
 
 	result := runEsheep(t, env, "sessions", "search", "!", "--harness", "claude", "--all", "--full-text", "--max-bytes", "2")
 	assertSuccess(t, result)
-	if !strings.Contains(result.stdout, "Matched 1 session and 6 hits; showing 1 session and 6 hits.") ||
+	if !strings.Contains(result.stdout, "Matched 1 of 1 searched session and 6 hits; showing 1 session and 6 hits.") ||
 		strings.Count(result.stdout, "\n    h\n    (text cut: 1 of 4 bytes shown)\n") != 5 ||
 		!strings.HasSuffix(result.stdout, "\n    a!\n") {
 		t.Fatalf("search = %q, want five hits cut before é and the sixth hit whole", result.stdout)
@@ -584,7 +584,7 @@ func TestSlashCommandPromptIsTheFirstUserMessage(t *testing.T) {
 		args []string
 		want string
 	}{
-		{args: []string{"search", ".", "--harness", "claude", "--role", "user", "--full-text"}, want: "Matched 1 session and 1 hit;"},
+		{args: []string{"search", ".", "--harness", "claude", "--role", "user", "--full-text"}, want: "Matched 1 of 1 searched session and 1 hit;"},
 		{args: []string{"read", "--id", "sample", "--line", "1-2"}, want: "1 event"},
 	} {
 		result := runEsheep(t, env, append([]string{"sessions"}, test.args...)...)
@@ -595,7 +595,7 @@ func TestSlashCommandPromptIsTheFirstUserMessage(t *testing.T) {
 	}
 	raw := runEsheep(t, env, "sessions", "search", "demo summary|demo skill body", "--harness", "claude", "--raw")
 	assertSuccess(t, raw)
-	if !strings.Contains(raw.stdout, "Matched 1 session and 2 hits;") {
+	if !strings.Contains(raw.stdout, "Matched 1 of 1 searched session and 2 hits;") {
 		t.Errorf("raw search = %q, want the summary line and the skill body line", raw.stdout)
 	}
 }

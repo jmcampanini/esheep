@@ -2,6 +2,7 @@ package session
 
 import (
 	"math"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -127,6 +128,8 @@ func TestPaginateHugeLimitAfterCursorReturnsTheRest(t *testing.T) {
 
 func TestPaginateCursorPastTheEndReturnsEmptyPage(t *testing.T) {
 	report := pagedReport(1, 1)
+	report.SearchedSessions = 7
+	report.RequestedIDs = []RequestedID{{ID: "a", Status: IDMatched, Transcripts: []RequestedTranscript{{Path: "a.jsonl", Status: IDMatched}}}, {ID: "z", Status: IDNotFound}}
 	last := report.Sessions[1].Session
 
 	page := report.Paginate(Page{After: Cursor{Path: last.Path, SortTime: last.SortTime()}})
@@ -134,6 +137,9 @@ func TestPaginateCursorPastTheEndReturnsEmptyPage(t *testing.T) {
 	if len(page.Sessions) != 0 || page.HasMore || page.NextCursor != nil || page.MatchedSessions != 2 {
 		t.Fatalf("Paginate after the last session = %d sessions, has_more %v, cursor %v, matched %d; want 0, false, nil, 2",
 			len(page.Sessions), page.HasMore, page.NextCursor, page.MatchedSessions)
+	}
+	if page.SearchedSessions != 7 || !reflect.DeepEqual(page.RequestedIDs, report.RequestedIDs) {
+		t.Errorf("empty page has %d searched and %+v, want the whole search's 7 and %+v", page.SearchedSessions, page.RequestedIDs, report.RequestedIDs)
 	}
 }
 

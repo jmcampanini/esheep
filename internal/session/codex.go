@@ -127,7 +127,9 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	eligible := true
 	var cwd string
 	decoder := newCodexDecoder(a.scriptCalls)
+	readFirstLine := false
 	err := forEachLine(t.path, func(line int, data []byte) bool {
+		readFirstLine = true
 		if line > 1 && eligible && !mayBeCodexTurnContext(data) {
 			return true
 		}
@@ -181,6 +183,9 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 		}
 		return ids.matches(entry.ID)
 	})
+	if err != nil && !readFirstLine {
+		entry.ID = ""
+	}
 	if len(entry.Projects) == 0 {
 		entry.Projects = projectPaths(cwd)
 	}

@@ -16,15 +16,18 @@ comma-separated IDs to select any of them; all other filters still apply,
 including --subagents. Empty IDs fail with exit 1. Cowork accepts either its
 full scoped ID or its complete local_<id> component; the latter selects every
 matching scope. Output retains full scoped IDs. Multiple files sharing an ID
-remain separate results; no matches is a successful empty result when the scan
-completes. When a scan finds a matching ID but excludes the session as a
-subagent, it reports subagent-excluded without changing complete.
+remain separate results; 'sessions read --path' selects one of them. A
+completed scan that returns no session for an ID exits 0; the report says what
+became of each requested ID, as described below.
+When a scan finds a matching ID but excludes the session as a subagent, it
+also reports subagent-excluded without changing complete.
 
 --exclude-id leaves out the sessions that --id with the same value would
 select, by the same exact matching and with the same repeated or
 comma-separated values. A session named by both flags is left out. Exclusion
 comes before --limit, cursors, and every count, so no count includes an
-excluded session, and leaving one out is not reported.
+excluded session. Leaving one out is reported only for a session --id also
+names, in "requested_ids" as described below.
 
 ID values cannot contain line breaks. Values use CSV quoting: to select the
 ID a"b,c, pass --id '"a""b,c"'.
@@ -37,15 +40,57 @@ and eligibility rules as an unfiltered scan. Errors in skipped content or
 companion metadata are not reported; discovery failures and failures reading
 required IDs or matching transcripts still affect completeness.`
 
-const sessionJSONHelp = `The JSON object contains "complete", "period", and "sessions". "period"
-always holds the resolved since and until instants, each null when open. An
-empty result has "sessions": []. Each session contains "harness" and "id"
-strings, "path" naming the canonical transcript, "projects" as an array of
-directory paths, "archived" and "subagent" booleans, and "modified_at" as an
-RFC 3339 timestamp. "started_at" is an RFC 3339 timestamp omitted when
-unknown; "title" is a string omitted when unavailable. Sessions sort by start
-time, falling back to modification time, most recent first. "complete"
-covers discovery and required reads. It can be true when --since skips files.
+const sessionRequestedIDsHelp = `"requested_ids" has one entry for each distinct --id value, in the order given,
+and is [] without --id. An entry holds "id", "status", and "transcripts", the
+transcripts the scan examined that carry the ID, sorted by path. Each has
+"harness", "path", and its own "status":
+
+  matched             list: the session passed every filter, whether or not
+                      --limit left it out. search: it has at least one
+                      matching event, on this page or another.
+  no-matching-events  The transcript was searched. list: no event is in the
+                      period. search: no event matched.
+  excluded            A filter left the transcript out. "reason" names the
+                      first that did: exclude-id (--exclude-id also names
+                      the session), no-conversation (a Work or Cowork file
+                      with no saved conversation event), archive-state,
+                      harness (a Codex or Work session in the directories the
+                      two share), project, or subagent. exclude-id,
+                      archive-state, harness, and project name the flag that
+                      did it; for subagent, pass --subagents.
+  unreadable          The transcript carries the ID but reading it failed or
+                      the scan stopped first.
+
+An entry's status is the first of those four, in that order, that any of its
+transcripts has. An entry without transcripts is one of:
+
+  not-found           The scan was complete and no transcript it examined
+                      carries the ID.
+  unknown             The ID was not seen but may exist. "reason" is
+                      incomplete-scan when "complete" is false, otherwise
+                      since-skipped-transcripts when --since skipped any
+                      transcript by modification time before reading its ID.
+
+not-found covers only what the filters selected. --harness limits the roots,
+and --archive-state leaves out whole roots and every transcript in one of the
+two Codex directories, so the ID may exist there. So may one under a root that
+is missing or not configured. "reason" appears only where described here.
+
+Text output gives each requested ID one line with the ID in double quotes,
+its status, each of its transcripts with that transcript's outcome, and what
+to change. These outcomes never change the exit status; only an incomplete
+scan fails.`
+
+const sessionJSONHelp = `The JSON object contains "complete", "period", "requested_ids",
+"searched_sessions", and "sessions". "period" always holds the resolved since
+and until instants, each null when open. An empty result has "sessions": [].
+Each session contains "harness" and "id" strings, "path" naming the canonical
+transcript, "projects" as an array of directory paths, "archived" and
+"subagent" booleans, and "modified_at" as an RFC 3339 timestamp. "started_at"
+is an RFC 3339 timestamp omitted when unknown; "title" is a string omitted
+when unavailable. Sessions sort by start time, falling back to modification
+time, most recent first. "complete" covers discovery and required reads. It
+can be true when --since skips files.
 
 Each session has an "origin" object with "kind" (unknown, human, automation,
 agent, or subagent) and, where something was recorded, "evidence".

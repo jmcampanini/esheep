@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/jmcampanini/esheep/internal/session"
 	"github.com/jmcampanini/esheep/internal/ui"
@@ -16,11 +17,12 @@ func newSessionsReadCommand(load configLoader, operations commandOperations) *co
 	var lines []string
 	var maxBytes int
 	var maxEventBytes int
+	var path string
 	var roles []string
 	var scriptCalls bool
 	var subagents bool
 	command := &cobra.Command{
-		Use:   "read --id <id>",
+		Use:   "read --id <id> [--path <path>]",
 		Short: "Read a session's events, whole or by transcript line",
 		Long: `Read one session's events with their recorded text, the whole session or
 chosen transcript lines of it, without parsing the harness's native
@@ -30,10 +32,24 @@ hit; 'sessions read' prints a hit in full, with the events around it.
 --id is required. It is one exact, case-sensitive session ID, as 'sessions
 list' and 'sessions search' print it. It selects among every transcript,
 including subagent transcripts, whatever the archive state. An ID that names
-no session fails with exit 1; so does an ID that names several transcripts,
-with their paths in the message. Either failure prints nothing on stdout,
-with --json too. Cowork accepts its full scoped ID or its local_<id>
-component.
+no session fails with exit 1; so does an ID that names several transcripts
+without --path, with their paths in the message. Either failure prints nothing
+on stdout, with --json too. When the scan was incomplete the failure says that
+the ID may exist, and when transcripts carry the ID but cannot be read or hold
+no saved conversation event, it names them. Cowork accepts its full scoped ID
+or its local_<id> component.
+
+--path selects one of several transcripts that carry the --id value. It must
+equal the "path" of one of them character for character, as 'sessions list'
+and 'sessions search' report it. Take a path with repeated spaces or control
+characters from --json, because text output changes those. --path only chooses
+among the transcripts discovered under the configured session roots. It is
+never opened or looked up as a file, so a relative path, another spelling of
+the same file, a file outside those roots, and a transcript with another ID
+all fail with exit 1 and nothing on stdout, listing the paths that carry the
+ID. When the scan was incomplete the failure says instead that it could not
+confirm the path has the ID. An ID that names one transcript still has to
+match --path when it is given. An empty --path fails with exit 1.
 
 Without --line the command selects every event of the session. A session
 with no event to select then succeeds and returns none. --line selects the
@@ -49,14 +65,30 @@ of any of them. Without it events of every role are selected. The role
 applies first: events of other roles are not returned, --context does not
 count them, and they use none of the size cap.
 
-Every --line value must select at least one event. Otherwise the command
-fails with exit 1, prints nothing on stdout, with --json too, and says why
-each such value selected none. Each such value's lines are past the end of
-the transcript, hold child activity that needs --subagents, hold a script's
-call that needs --script-calls, hold only events of roles that --role leaves
-out, or are not decoded events, which includes lines that cannot be parsed.
-'sessions search <pattern> --raw --subagents --id <id>' matches lines that
-are not decoded events.
+When some --line values select an event and others select none, the result is
+partial. The command returns exactly what it would without the missing values,
+marks the report partial, names each missing value with its reason, and exits
+1 with a final stderr line that counts them. When no --line value selects an
+event, the command fails with exit 1, prints nothing on stdout, with --json
+too, and says why each value selected none. The reasons are:
+
+  needs-subagents              The lines hold child activity; add --subagents.
+  needs-script-calls           The lines hold a script's call; add
+                               --script-calls.
+  needs-role                   The lines hold only events of roles that --role
+                               leaves out.
+  needs-subagents-and-role     The lines hold child activity, of roles that
+                               --role leaves out.
+  needs-script-calls-and-role  The lines hold a script's call, of a role that
+                               --role leaves out.
+  past-end                     The lines are past the end of the transcript.
+  not-decoded-and-past-end     The lines hold no decoded event, and the range
+                               runs past the end of the transcript.
+  not-decoded                  The lines hold no decoded event.
+
+Each value gets the first of these that applies. Lines that cannot be parsed
+are not decoded events. 'sessions search <pattern> --raw --subagents --id
+<id>' matches lines that are not decoded events.
 
 At most --max-bytes bytes of events are returned (default 24000), counting
 each returned event as its compact JSON encoding. The rest of the JSON
@@ -74,8 +106,8 @@ The report counts the events left out and names the line to resume at,
 --line selection that starts at that line: --line <next_line>- after a read
 without --line or of an open range, or --line <next_line>-<last> to end
 where a closed range did. After several --line values, drop the values
-already read, start the one that holds "next_line" at that line, and keep
-the values after it, so the lines between them stay left out.
+already read or missing, start the one that holds "next_line" at that line,
+and keep the values after it, so the lines between them stay left out.
 
 --max-event-bytes N cuts each event's text to at most N bytes, at a UTF-8
 boundary, before the --max-bytes cap is applied, so one long event does not
@@ -129,7 +161,12 @@ that could carry the ID could not be read; "session", the session object
 transcript, whatever its role; "events", the returned events in transcript
 order; "omitted_events", the selected and context events the --max-bytes cap
 left out; and "next_line", the transcript line of the first selected event
-left out, or null when it left out none or only context.
+left out, or null when it left out none or only context. "partial" is true
+when some --line values selected no event beside others that did, and false
+otherwise. "missing_lines" has one entry for each of those values, in the
+order given, and is [] without any. An entry holds "lines", the value as a
+line or range; "reason", one of the codes above; and "message", the reason in
+words with the flags to add or the line the transcript ends at.
 
 Each event contains "line", the 1-based transcript line number, which
 several events can share; "position", the event's 1-based place among all of
@@ -144,19 +181,22 @@ once as the harness names it, for example image. Each event also contains
 'esheep sessions search --help' defines them, and 'esheep help origin'
 defines origins.
 
-Text output prints the session, the count of events shown, then each event
-as a line starting with a colon and its line number, followed by its text
-indented four spaces. That line carries omitted_content when the event has
-it, and a note follows text a cap cut. A parenthesized count marks each
-place where the session's other events are not shown. A final line reports
-the events the --max-bytes cap left out and the line to resume at.`,
+Text output prints the session and the count of events shown. A partial
+result then has a line starting with PARTIAL: and one indented line for each
+missing --line value with its reason. Each event follows as a line starting
+with a colon and its line number, then its text indented four spaces. That
+line carries omitted_content when the event has it, and a note follows text a
+cap cut. A parenthesized count marks each place where the session's other
+events are not shown. A final line reports the events the --max-bytes cap left
+out and the line to resume at.`,
 		Example: `  esheep sessions read --id SESSION_ID
   esheep sessions read --id SESSION_ID --line 480-
   esheep sessions read --id SESSION_ID --role user,assistant --json
   esheep sessions read --id SESSION_ID --all --max-event-bytes 500
   esheep sessions read --id SESSION_ID --line 120 --context 3
   esheep sessions read --id SESSION_ID --line 120,480-495 --json
-  esheep sessions read --id SESSION_ID --line 120 --all > event.txt`,
+  esheep sessions read --id SESSION_ID --line 120 --all > event.txt
+  esheep sessions read --id SHARED_ID --path /path/from/sessions/list.jsonl`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			if err := requireListValue(command, "line", lines); err != nil {
@@ -171,6 +211,9 @@ the events the --max-bytes cap left out and the line to resume at.`,
 			}
 			if command.Flags().Changed("max-event-bytes") {
 				request.MaxEventBytes = &maxEventBytes
+			}
+			if command.Flags().Changed("path") {
+				request.Path = &path
 			}
 			query, err := request.Resolve()
 			if err != nil {
@@ -195,10 +238,20 @@ the events the --max-bytes cap left out and the line to resume at.`,
 			if err := ui.WriteSessionDiagnostics(command.ErrOrStderr(), report.Diagnostics); err != nil {
 				return err
 			}
-			if readErr == nil && !report.Complete {
+			switch {
+			case readErr != nil:
+				return readErr
+			case report.Partial:
+				state := "partial"
+				if !report.Complete {
+					state = "incomplete and partial"
+				}
+				return fmt.Errorf("session read is %s: %d of %d --line values selected no event", state, len(report.MissingLines), len(query.Lines))
+			case !report.Complete:
 				return errors.New("session read is incomplete")
+			default:
+				return nil
 			}
-			return readErr
 		},
 	}
 	command.Flags().BoolVar(&all, "all", false, "return every selected event, whatever their total size")
@@ -208,6 +261,7 @@ the events the --max-bytes cap left out and the line to resume at.`,
 	command.Flags().StringSliceVar(&lines, "line", nil, "read only the events on transcript lines (12), ranges (12-20), or open ranges (12-); repeatable or comma-separated")
 	command.Flags().IntVar(&maxBytes, "max-bytes", session.DefaultReadBytes, "return at most this many bytes of events")
 	command.Flags().IntVar(&maxEventBytes, "max-event-bytes", 0, "cut each event's text to at most this many bytes (default: no cut)")
+	command.Flags().StringVar(&path, "path", "", "the exact discovered transcript path to read when several share the ID")
 	command.Flags().StringSliceVar(&roles, "role", nil, "read only events of any given role (user, assistant, tool); repeatable or comma-separated")
 	command.Flags().BoolVar(&scriptCalls, "script-calls", false, "return the commands and MCP calls a Codex script ran without failing")
 	command.Flags().BoolVar(&subagents, "subagents", false, "return embedded child activity")

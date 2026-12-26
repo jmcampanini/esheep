@@ -201,31 +201,39 @@ func affectsCompleteness(code string) bool {
 
 // ListReport is the historical session inventory. MatchedSessions counts every
 // session the filter selected; OmittedSessions counts those Limit left out.
-// Its JSON form omits Diagnostics, which commands print on stderr.
+// SearchedSessions counts the sessions that passed every other filter and,
+// under a period, were scanned for an event in it. Its JSON form omits
+// Diagnostics, which commands print on stderr.
 type ListReport struct {
-	Complete        bool         `json:"complete"`
-	Diagnostics     []Diagnostic `json:"-"`
-	MatchedSessions int          `json:"matched_sessions"`
-	OmittedSessions int          `json:"omitted_sessions"`
-	Period          Period       `json:"period"`
-	Sessions        []Session    `json:"sessions"`
+	Complete         bool          `json:"complete"`
+	Diagnostics      []Diagnostic  `json:"-"`
+	MatchedSessions  int           `json:"matched_sessions"`
+	OmittedSessions  int           `json:"omitted_sessions"`
+	Period           Period        `json:"period"`
+	RequestedIDs     []RequestedID `json:"requested_ids"`
+	SearchedSessions int           `json:"searched_sessions"`
+	Sessions         []Session     `json:"sessions"`
 }
 
 // SearchReport contains the sessions whose transcripts matched a query.
-// MatchedSessions, MatchedHits, and Sources describe the whole search;
-// Sessions, RemainingSessions, HasMore, and NextCursor describe the page
-// Paginate selected. Its JSON form omits Diagnostics, as ListReport's does.
+// MatchedSessions, MatchedHits, RequestedIDs, SearchedSessions, and Sources
+// describe the whole search; Sessions, RemainingSessions, HasMore, and
+// NextCursor describe the page Paginate selected. SearchedSessions counts the
+// sessions that passed the filters and were read without an error. Its JSON
+// form omits Diagnostics, as ListReport's does.
 type SearchReport struct {
-	Complete          bool         `json:"complete"`
-	Diagnostics       []Diagnostic `json:"-"`
-	HasMore           bool         `json:"has_more"`
-	MatchedHits       int          `json:"matched_hits"`
-	MatchedSessions   int          `json:"matched_sessions"`
-	NextCursor        *string      `json:"next_cursor"`
-	Period            Period       `json:"period"`
-	RemainingSessions int          `json:"remaining_sessions"`
-	Sessions          []Match      `json:"sessions"`
-	Sources           []Source     `json:"sources"`
+	Complete          bool          `json:"complete"`
+	Diagnostics       []Diagnostic  `json:"-"`
+	HasMore           bool          `json:"has_more"`
+	MatchedHits       int           `json:"matched_hits"`
+	MatchedSessions   int           `json:"matched_sessions"`
+	NextCursor        *string       `json:"next_cursor"`
+	Period            Period        `json:"period"`
+	RemainingSessions int           `json:"remaining_sessions"`
+	RequestedIDs      []RequestedID `json:"requested_ids"`
+	SearchedSessions  int           `json:"searched_sessions"`
+	Sessions          []Match       `json:"sessions"`
+	Sources           []Source      `json:"sources"`
 }
 
 // Source is one session root a search considered and the sessions it
@@ -423,7 +431,8 @@ type adapter interface {
 	// meta must return an ineligible result for nonmatching IDs, rejecting them
 	// before reading further metadata where possible.
 	// Eligible transcripts retain their full best-effort metadata. Work and Cowork
-	// transcripts require saved conversation events.
+	// transcripts require saved conversation events. On an error the session's
+	// ID is empty unless the transcript established it first.
 	meta(t transcript, ids idFilter) describedSession
 	// scan interprets the transcript and calls visit once per event,
 	// stopping when visit returns false and returning the count of unparseable
@@ -457,13 +466,16 @@ type located struct {
 // List inventories historical sessions under the configured roots, most
 // recently started first.
 func List(ctx context.Context, roots Roots, filter Filter) ListReport {
-	sessions, _, diagnostics, complete := collect(ctx, roots, filter, false)
+	sessions, _, diagnostics, complete, requested := collect(ctx, roots, filter, false)
 	report := ListReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period()}
 	if !filter.hasPeriod() {
 		for _, entry := range sessions {
 			report.Sessions = append(report.Sessions, entry.session)
+			requested.record(entry.session, IDMatched, "")
 		}
 		report.MatchedSessions = len(report.Sessions)
+		report.SearchedSessions = len(report.Sessions)
+		report.RequestedIDs = requested.report(report.Complete)
 		return report
 	}
 	results := parallelMap(ctx, sessions, func(entry located) periodScan {
@@ -471,12 +483,16 @@ func List(ctx context.Context, roots Roots, filter Filter) ListReport {
 	})
 	for index, result := range results {
 		entry := sessions[index].session
+		requested.record(entry, scannedStatus(result.scanned, result.qualified), "")
 		if result.err != nil {
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{
 				Code: codeTranscriptRead, Harness: entry.Harness, Message: result.err.Error(), Path: entry.Path,
 			})
 			report.Complete = false
 			continue
+		}
+		if result.scanned {
+			report.SearchedSessions++
 		}
 		if result.malformed > 0 {
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{
@@ -497,14 +513,31 @@ func List(ctx context.Context, roots Roots, filter Filter) ListReport {
 	if ctx.Err() != nil {
 		report.Complete = false
 	}
+	report.RequestedIDs = requested.report(report.Complete)
 	return report
+}
+
+// scannedStatus is the outcome of a session that passed the filters. One the
+// scan did not finish reading, because of an error or cancellation, is
+// unreadable.
+func scannedStatus(scanned, matched bool) IDStatus {
+	switch {
+	case !scanned:
+		return IDUnreadable
+	case matched:
+		return IDMatched
+	default:
+		return IDNoMatchingEvents
+	}
 }
 
 type periodScan struct {
 	err       error
 	malformed int
 	qualified bool
-	undated   int
+	// scanned is false for an error and for a session cancellation skipped.
+	scanned bool
+	undated int
 }
 
 func qualifiesInPeriod(entry located, filter Filter) periodScan {
@@ -521,6 +554,7 @@ func qualifiesInPeriod(entry located, filter Filter) periodScan {
 		}
 		return true
 	})
+	result.scanned = result.err == nil
 	return result
 }
 
@@ -528,7 +562,7 @@ func qualifiesInPeriod(entry located, filter Filter) periodScan {
 // at least one matching event, most recently started first. Paginate selects
 // a bounded part of the report.
 func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) SearchReport {
-	sessions, sources, diagnostics, complete := collect(ctx, roots, filter, query.ScriptCalls)
+	sessions, sources, diagnostics, complete, requested := collect(ctx, roots, filter, query.ScriptCalls)
 	report := SearchReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), Sources: sources}
 	if !query.Raw && query.Pattern != nil {
 		query.prefixes = newPrefixFilter(query.Pattern)
@@ -539,16 +573,21 @@ func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) 
 		if result.err != nil {
 			result.hits = nil
 		}
+		result.scanned = result.err == nil
 		return result
 	})
 	for index, result := range results {
 		entry := sessions[index].session
+		requested.record(entry, scannedStatus(result.scanned, len(result.hits) != 0), "")
 		if result.err != nil {
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{
 				Code: codeTranscriptRead, Harness: entry.Harness, Message: result.err.Error(), Path: entry.Path,
 			})
 			report.Complete = false
 			continue
+		}
+		if result.scanned {
+			report.SearchedSessions++
 		}
 		if result.malformed > 0 && !query.Raw {
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{
@@ -577,6 +616,7 @@ func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) 
 	if ctx.Err() != nil {
 		report.Complete = false
 	}
+	report.RequestedIDs = requested.report(report.Complete)
 	return report
 }
 
@@ -584,7 +624,9 @@ type scanResult struct {
 	err       error
 	hits      []Hit
 	malformed int
-	undated   int
+	// scanned is false for an error and for a session cancellation skipped.
+	scanned bool
+	undated int
 }
 
 func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
@@ -728,8 +770,10 @@ func (q SearchQuery) matchText(e event) (string, []int, bool) {
 // and diagnoses the matches it leaves out as subagents. A transcript left
 // out as a subagent does not claim its file, so another path to that file is
 // still collected. scriptCalls has Codex transcripts also yield the commands
-// and MCP calls a script ran without failing.
-func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool) {
+// and MCP calls a script ran without failing. The returned requestedIDs holds
+// the transcripts left out here; the caller records what became of the rest.
+func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool, *requestedIDs) {
+	requested := newRequestedIDs(filter.IDs)
 	var diagnostics []Diagnostic
 	selectedRoots := harnessRoots(roots, filter.Harnesses, scriptCalls)
 	if len(filter.Harnesses) != 0 {
@@ -780,6 +824,7 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 				continue
 			}
 			if !filter.Since.IsZero() && t.modTime.Before(mtimeCutoff) {
+				requested.sinceSkipped = true
 				continue
 			}
 			kept = append(kept, t)
@@ -804,13 +849,20 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 				diagnostics = append(diagnostics, Diagnostic{
 					Code: codeTranscriptRead, Harness: meta.session.Harness, Message: meta.err.Error(), Path: meta.session.Path,
 				})
+				requested.record(meta.session, IDUnreadable, "")
 				continue
 			}
-			if !meta.eligible || meta.session.Path == "" || !filter.matchesSession(meta.session) {
+			if !meta.eligible || meta.session.Path == "" {
+				reason := ReasonNoConversation
+				if slices.ContainsFunc(filter.ExcludeIDs, meta.session.carriesID) {
+					reason = ReasonExcludeID
+				}
+				requested.record(meta.session, IDExcluded, reason)
 				continue
 			}
-			if meta.session.Subagent && !filter.IncludeSubagents {
-				if len(filter.IDs) != 0 {
+			if reason := filter.exclusion(meta.session); reason != "" {
+				requested.record(meta.session, IDExcluded, reason)
+				if reason == ReasonSubagent && len(filter.IDs) != 0 {
 					diagnostics = append(diagnostics, Diagnostic{
 						Code: codeSubagentExcluded, Harness: meta.session.Harness, Path: meta.session.Path,
 						Message: fmt.Sprintf("session %q matches --id but is a subagent session; pass --subagents to include subagent sessions", meta.session.ID),
@@ -840,7 +892,7 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 	sort.SliceStable(diagnostics, func(left, right int) bool {
 		return diagnostics[left].Path < diagnostics[right].Path
 	})
-	return sessions, sources, diagnostics, complete
+	return sessions, sources, diagnostics, complete, requested
 }
 
 type describedSession struct {
@@ -934,19 +986,25 @@ func discoverRoot(root harnessRoot, includeSubagents bool) ([]transcript, Source
 	return transcripts, status, diagnostics
 }
 
-func (f Filter) matchesSession(s Session) bool {
+// exclusion returns why the filter leaves a session out, or "" when it does
+// not. Subagent comes last, so it means IncludeSubagents alone would keep the
+// session.
+func (f Filter) exclusion(s Session) IDReason {
 	if (f.ArchiveState == ArchiveActive && s.Archived) || (f.ArchiveState == ArchiveArchived && !s.Archived) {
-		return false
+		return ReasonArchiveState
 	}
 	if len(f.Harnesses) != 0 && !slices.Contains(f.Harnesses, s.Harness) {
-		return false
+		return ReasonHarness
 	}
-	if f.Project != "" {
-		return slices.ContainsFunc(s.Projects, func(project string) bool {
-			return strings.Contains(strings.ToLower(project), strings.ToLower(f.Project))
-		})
+	if f.Project != "" && !slices.ContainsFunc(s.Projects, func(project string) bool {
+		return strings.Contains(strings.ToLower(project), strings.ToLower(f.Project))
+	}) {
+		return ReasonProject
 	}
-	return true
+	if s.Subagent && !f.IncludeSubagents {
+		return ReasonSubagent
+	}
+	return ""
 }
 
 func projectPaths(paths ...string) []string {

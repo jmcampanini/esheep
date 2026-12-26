@@ -36,6 +36,8 @@ func TestSessionJSONStaysIndentedOnTerminalWithoutColor(t *testing.T) {
     "since": null,
     "until": null
   },
+  "requested_ids": [],
+  "searched_sessions": 0,
   "sessions": []
 }
 `
@@ -58,6 +60,8 @@ func TestSessionJSONStaysIndentedOnTerminalWithoutColor(t *testing.T) {
     "until": null
   },
   "remaining_sessions": 0,
+  "requested_ids": [],
+  "searched_sessions": 0,
   "sessions": [],
   "sources": []
 }

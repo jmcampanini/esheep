@@ -214,11 +214,19 @@ from that root. Roots excluded by --harness or --archive-state are not listed.
 Counts cover only readable history. A root still counts as searched when
 --since skips all its transcripts.
 
-Text output begins with the same summary: matched and returned counts, the
-sources, and the next cursor when more sessions remain. A session with
-omitted hits ends with a line counting them, which are the earlier ones
-under --from-end. With --full-text each hit's text follows its line,
-indented four spaces, with a note after text the cap cut.
+"searched_sessions" counts the sessions that passed every file and session
+filter and were read for the query without a read error. Like
+"matched_sessions" and "requested_ids", it describes the whole search,
+whatever the page.
+
+` + sessionRequestedIDsHelp + `
+
+Text output begins with the same summary: matched, searched, and returned
+counts, the sources, the next cursor when more sessions remain, and the line
+for each requested ID. A session with omitted hits ends with a line counting
+them, which are the earlier ones under --from-end. With --full-text each
+hit's text follows its line, indented four spaces, with a note after text the
+cap cut.
 
 Search sessions also contain "hits", the returned matching events;
 "matched_hits", every matching event in the session; and "omitted_hits", the
