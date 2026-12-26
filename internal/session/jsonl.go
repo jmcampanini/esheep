@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -31,6 +32,18 @@ func isZstdTranscript(path string) bool {
 // arbitrarily long; the trailing newline is trimmed. The bytes are valid only
 // during the call to visit. Zstandard line numbers address decompressed content.
 func forEachLine(path string, visit func(line int, data []byte) bool) error {
+	return readTranscript(path, func(input io.Reader) error { return readLines(input, visit) })
+}
+
+// forEachBlock streams a transcript file in blocks of whole lines. Only the
+// last block can lack its final newline. The bytes are valid only during the
+// call to visit.
+func forEachBlock(path string, visit func(block []byte)) error {
+	return readTranscript(path, func(input io.Reader) error { return readBlocks(input, visit) })
+}
+
+// readTranscript passes read the transcript's JSONL, decompressed if needed.
+func readTranscript(path string, read func(io.Reader) error) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -41,10 +54,10 @@ func forEachLine(path string, visit func(line int, data []byte) bool) error {
 		return err
 	}
 	if isZstdTranscript(path) {
-		if err := readZstdLines(file, info.Size(), visit); err != nil {
+		if err := readZstd(file, info.Size(), read); err != nil {
 			return fmt.Errorf("decompress transcript: %w", err)
 		}
-	} else if err := readLines(file, visit); err != nil {
+	} else if err := read(file); err != nil {
 		return err
 	}
 	current, err := os.Stat(path)
@@ -57,10 +70,10 @@ func forEachLine(path string, visit func(line int, data []byte) bool) error {
 	return nil
 }
 
-// readZstdLines decodes one transcript of size bytes with a single-goroutine,
+// readZstd decodes one transcript of size bytes with a single-goroutine,
 // low-memory decoder. An empty file fails because the decoder would read it as
 // an empty transcript.
-func readZstdLines(file io.Reader, size int64, visit func(int, []byte) bool) error {
+func readZstd(file io.Reader, size int64, read func(io.Reader) error) error {
 	if size == 0 {
 		return errors.New("empty file is not a Zstandard stream")
 	}
@@ -69,7 +82,52 @@ func readZstdLines(file io.Reader, size int64, visit func(int, []byte) bool) err
 		return err
 	}
 	defer decoder.Close()
-	return readLines(decoder, visit)
+	return read(decoder)
+}
+
+const readBlockSize = 256 << 10
+
+var readBuffers = sync.Pool{New: func() any { return new([readBlockSize]byte) }}
+
+func readBlocks(input io.Reader, visit func([]byte)) error {
+	pooled := readBuffers.Get().(*[readBlockSize]byte)
+	defer readBuffers.Put(pooled)
+	buffer, held := pooled[:], 0
+	for {
+		if held == len(buffer) {
+			buffer = append(buffer, make([]byte, len(buffer))...)
+		}
+		n, err := input.Read(buffer[held:])
+		newline := lastNewline(buffer[held : held+n])
+		whole := held + newline + 1
+		held += n
+		if newline >= 0 {
+			visit(buffer[:whole])
+			held = copy(buffer, buffer[whole:held])
+		}
+		if errors.Is(err, io.EOF) {
+			if held > 0 {
+				visit(buffer[:held])
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// lastNewline is bytes.LastIndexByte for a newline that may be far from the
+// end. Only bytes.IndexByte is vectorized.
+func lastNewline(text []byte) int {
+	const window = 1024
+	for end := len(text); end > 0; end -= window {
+		begin := max(0, end-window)
+		if bytes.IndexByte(text[begin:end], '\n') >= 0 {
+			return begin + bytes.LastIndexByte(text[begin:end], '\n')
+		}
+	}
+	return -1
 }
 
 func readLines(input io.Reader, visit func(int, []byte) bool) error {
