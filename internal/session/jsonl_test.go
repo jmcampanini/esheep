@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -83,6 +84,65 @@ func TestReadLinesAtEndOfInput(t *testing.T) {
 				t.Errorf("read %d lines, error %v, want %d lines, error %v", len(got), err, len(test.want), test.err)
 			}
 		})
+	}
+}
+
+func TestReadBlocksKeepsLinesWhole(t *testing.T) {
+	line := func(size int) string { return strings.Repeat("x", size-1) + "\n" }
+	for name, text := range map[string]string{
+		"empty":                      "",
+		"only newlines":              "\n\n\n",
+		"no newline":                 "x",
+		"unfinished last line":       "a\nbc\n\ndef",
+		"line ends with buffer":      line(readBlockSize) + "after\n",
+		"line ends after buffer":     line(readBlockSize+1) + "after\n",
+		"newline starts next buffer": line(readBlockSize-3) + "abc\nafter",
+		"line longer than buffers":   "before\n" + line(5*readBlockSize) + "after\n" + line(3*readBlockSize) + "last",
+	} {
+		for kind, input := range map[string]io.Reader{
+			"whole":         strings.NewReader(text),
+			"halves":        iotest.HalfReader(strings.NewReader(text)),
+			"end with data": iotest.DataErrReader(strings.NewReader(text)),
+			"bytes":         iotest.OneByteReader(strings.NewReader(text)),
+		} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				var got strings.Builder
+				unfinished := false
+				err := readBlocks(input, func(block []byte) {
+					if unfinished || len(block) == 0 {
+						t.Fatalf("block of %d bytes after %d bytes, unfinished line %v", len(block), got.Len(), unfinished)
+					}
+					unfinished = block[len(block)-1] != '\n'
+					got.Write(block)
+				})
+				if err != nil || got.String() != text {
+					t.Errorf("read %d bytes, error %v, want the %d bytes of the input", got.Len(), err, len(text))
+				}
+			})
+		}
+	}
+}
+
+func TestReadBlocksReportsReadErrors(t *testing.T) {
+	input := io.MultiReader(strings.NewReader("a\nb"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if err := readBlocks(input, func([]byte) {}); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("error = %v, want %v", err, io.ErrUnexpectedEOF)
+	}
+}
+
+func TestLastNewline(t *testing.T) {
+	for _, size := range []int{0, 1, 1023, 1024, 1025, 5000} {
+		text := bytes.Repeat([]byte("x"), size)
+		if got := lastNewline(text); got != -1 {
+			t.Errorf("last newline of %d bytes without one = %d, want -1", size, got)
+		}
+		for at := range text {
+			text[0], text[at] = '\n', '\n'
+			if got := lastNewline(text); got != at {
+				t.Fatalf("last newline of %d bytes = %d, want %d", size, got, at)
+			}
+			text[at] = 'x'
+		}
 	}
 }
 

@@ -128,7 +128,7 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 			if byPosition[line] == nil {
 				return true
 			}
-			again, matched := matchRawLine(line, data, query)
+			again, matched := rawHit(line, data, query.needle.findIndex(query.Pattern, data))
 			return replace(line, again, matched, data)
 		})
 	} else {

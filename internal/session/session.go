@@ -6,6 +6,7 @@
 package session
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -691,20 +692,32 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 
 func scanRaw(path string, query SearchQuery, capture *TextCapture) ([]Hit, error) {
 	var hits []Hit
-	err := forEachLine(path, func(line int, data []byte) bool {
-		if hit, ok := matchRawLine(line, data, query); ok {
-			if capture != nil {
-				hit.setText(data, capture.MaxBytes)
+	line := 1
+	err := forEachBlock(path, func(block []byte) {
+		candidates := query.needle.sweep(block)
+		for start := 0; start < len(block); line++ {
+			candidate := candidates.next(start)
+			lineStart := start + lastNewline(block[start:candidate]) + 1
+			line += bytes.Count(block[start:lineStart], []byte("\n"))
+			if candidate == len(block) {
+				return
 			}
-			hits = append(hits, hit)
+			data, _, _ := bytes.Cut(block[lineStart:], []byte("\n"))
+			start = lineStart + len(data) + 1
+			data = bytes.TrimRight(data, "\r")
+			loc := query.needle.findIndexFrom(query.Pattern, data, min(candidate-lineStart, len(data)))
+			if hit, ok := rawHit(line, data, loc); ok {
+				if capture != nil {
+					hit.setText(data, capture.MaxBytes)
+				}
+				hits = append(hits, hit)
+			}
 		}
-		return true
 	})
 	return hits, err
 }
 
-func matchRawLine(line int, data []byte, query SearchQuery) (Hit, bool) {
-	loc := query.needle.findIndex(query.Pattern, data)
+func rawHit(line int, data []byte, loc []int) (Hit, bool) {
 	if loc == nil {
 		return Hit{}, false
 	}

@@ -6,6 +6,7 @@ import (
 	"math/bits"
 	"regexp"
 	"regexp/syntax"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -48,7 +49,17 @@ func (n *needle) findIndex(pattern *regexp.Regexp, text []byte) []int {
 	if start < 0 {
 		return nil
 	}
-	loc := pattern.FindIndex(text[start:])
+	return shifted(pattern.FindIndex(text[start:]), start)
+}
+
+// findIndexFrom is findIndex for a text in which no required literal begins
+// before offset.
+func (n *needle) findIndexFrom(pattern *regexp.Regexp, text []byte, offset int) []int {
+	start := n.lookBack(text, offset)
+	return shifted(pattern.FindIndex(text[start:]), start)
+}
+
+func shifted(loc []int, start int) []int {
 	if loc != nil {
 		loc[0] += start
 		loc[1] += start
@@ -77,21 +88,64 @@ func (n *needle) start(text []byte) int {
 			if found < 0 || found >= first {
 				continue
 			}
-			if !n.leading {
-				return 0
-			}
 			first = found
 			part = part[:min(len(part), first+maxLiteralBytes)]
 		}
 		if first < searchWindow {
-			// Assertions before the literal look back one character. No match
-			// can start there because the literal does not.
-			begin := from + first
-			_, width := utf8.DecodeLastRune(text[max(0, begin-utf8.UTFMax):begin])
-			return begin - width
+			return n.lookBack(text, from+first)
 		}
 	}
 	return -1
+}
+
+// lookBack returns the offset from which the pattern finds the same match as in
+// the whole text when no required literal begins before offset. Assertions
+// before the literal look back one character. No match can start there because
+// the literal does not.
+func (n *needle) lookBack[T string | []byte](text T, offset int) int {
+	if n == nil || !n.leading {
+		return 0
+	}
+	_, width := utf8.DecodeLastRuneInString(string(text[max(0, offset-utf8.UTFMax):offset]))
+	return offset - width
+}
+
+// sweep crosses a text of many lines from left to right, looking for lines that
+// a pattern may match. No occurrence of target i in the text begins at or after
+// the last offset asked for and before places[i], so each target crosses the
+// text once however often the others turn up.
+type sweep struct {
+	needle *needle
+	places []int
+	text   []byte
+}
+
+func (n *needle) sweep(text []byte) sweep {
+	s := sweep{needle: n, text: text}
+	if n != nil {
+		s.places = slices.Repeat([]int{-1}, len(n.targets))
+	}
+	return s
+}
+
+// next returns an offset in the first line at or after from that the pattern may
+// match, or the text's length when there is none. from never decreases.
+func (s *sweep) next(from int) int {
+	if s.needle == nil {
+		return from
+	}
+	first := len(s.text)
+	for i, place := range s.places {
+		if place < from {
+			place = len(s.text)
+			if found := s.needle.targets[i].find(s.text[from:]); found >= 0 {
+				place = from + found
+			}
+			s.places[i] = place
+		}
+		first = min(first, place)
+	}
+	return first
 }
 
 // target is a literal and the anchor that finds it. The anchor's near byte is
@@ -146,9 +200,9 @@ func newTarget(l literal) target {
 	return t
 }
 
-// find returns where the literal first begins or -1. It gives up and returns 0
-// before comparing places that only look like the literal costs more than the
-// regexp would.
+// find returns where the literal first begins or -1. It gives up before
+// comparing places that only look like the literal costs more than the regexp
+// would, and returns an offset before which the literal does not begin.
 func (t *target) find(text []byte) int {
 	total := 0
 	for at := t.anchor.next(text, 0); at >= 0; at = t.anchor.next(text, at+1) {
@@ -158,7 +212,7 @@ func (t *target) find(text []byte) int {
 		}
 		total += compared
 		if total > 64+2*at {
-			return 0
+			return max(0, at+1-maxLiteralBytes)
 		}
 	}
 	return -1
