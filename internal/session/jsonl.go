@@ -98,9 +98,10 @@ func readBlocks(input io.Reader, visit func([]byte)) error {
 			buffer = append(buffer, make([]byte, len(buffer))...)
 		}
 		n, err := input.Read(buffer[held:])
-		whole := held + bytes.LastIndexByte(buffer[held:held+n], '\n') + 1
+		newline := bytes.LastIndexByte(buffer[held:held+n], '\n')
+		whole := held + newline + 1
 		held += n
-		if whole > held-n {
+		if newline >= 0 {
 			visit(buffer[:whole])
 			held = copy(buffer, buffer[whole:held])
 		}

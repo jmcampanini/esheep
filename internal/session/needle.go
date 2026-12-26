@@ -5,6 +5,7 @@ import (
 	"math/bits"
 	"regexp"
 	"regexp/syntax"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -117,15 +118,12 @@ type sweep struct {
 func (n *needle) sweep(text []byte) sweep {
 	s := sweep{needle: n, text: text}
 	if n != nil {
-		s.places = make([]int, len(n.targets))
-		for i := range s.places {
-			s.places[i] = -1
-		}
+		s.places = slices.Repeat([]int{-1}, len(n.targets))
 	}
 	return s
 }
 
-// next returns an offset in the first line from from on that the pattern may
+// next returns an offset in the first line at or after from that the pattern may
 // match, or the text's length when there is none. from never decreases.
 func (s *sweep) next(from int) int {
 	if s.needle == nil {
