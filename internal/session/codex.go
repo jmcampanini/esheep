@@ -313,7 +313,7 @@ func (d *codexDecoder) codexResponseEvents(item jsonValue, base event, visit fun
 		if len(parts) == 0 {
 			return provenance, true
 		}
-		base.role, base.recorded = RoleUser, joinText(parts)
+		base.role, base.text = RoleUser, joinText(parts)
 		if role == "assistant" {
 			base.origin, base.role = EventOrigin{Kind: EventOriginAgent}, RoleAssistant
 		}
@@ -326,7 +326,7 @@ func (d *codexDecoder) codexResponseEvents(item jsonValue, base event, visit fun
 		if input.empty() {
 			input, base.structured = payload.Input, false
 		}
-		base.recorded = input
+		base.text = input
 		base.sandbox = codexSandbox(base.tool, input, d.turnPolicy(payload.TurnID.String()))
 		if base.callID != "" {
 			d.calls[base.callID] = codexCall{name: base.tool, sandbox: base.sandbox}
@@ -336,7 +336,7 @@ func (d *codexDecoder) codexResponseEvents(item jsonValue, base event, visit fun
 		base.callID, base.kind, base.origin = payload.CallID.String(), KindToolResult, EventOrigin{Kind: EventOriginTool}
 		call := d.calls[base.callID]
 		base.role, base.tool, base.sandbox = RoleTool, call.name, call.sandbox
-		base.recorded, base.textless = flattenText(payload.Output)
+		base.text, base.textless = flattenText(payload.Output)
 		return false, visit(base)
 	}
 	return false, true
@@ -369,7 +369,7 @@ func (d *codexDecoder) codexEventMessage(message jsonValue, base event, visit fu
 		d.policy = d.policies[payload.TurnID.String()]
 	case "user_message":
 		if !d.provenanceUserMessages && !payload.Message.empty() {
-			base.role, base.recorded = RoleUser, payload.Message
+			base.role, base.text = RoleUser, payload.Message
 			return visit(base)
 		}
 	case "item_completed":
@@ -382,7 +382,7 @@ func (d *codexDecoder) codexEventMessage(message jsonValue, base event, visit fu
 		if json.Unmarshal(payload.Result.raw(), &result) != nil {
 			return true
 		}
-		base.role, base.tool, base.recorded = RoleTool, payload.Invocation.Tool.String(), jsonLine(payload.Result)
+		base.role, base.tool, base.text = RoleTool, payload.Invocation.Tool.String(), jsonLine(payload.Result)
 		base.callID, base.kind, base.origin = payload.CallID.String(), KindToolResult, EventOrigin{Kind: EventOriginTool}
 		base.failed = result["Err"] != nil
 		return visit(base)
@@ -421,12 +421,12 @@ func codexItemEvents(item codexItem, startedAtMS, completedAtMS int64, scriptCal
 	call, result := base, base
 	switch item.Type.String() {
 	case "CommandExecution":
-		call.recorded, result.recorded = jsonLine(item.Command), item.AggregatedOutput
+		call.text, result.text = jsonLine(item.Command), item.AggregatedOutput
 	case "McpToolCall":
-		call.recorded = jsonLine(item.Arguments)
-		result.recorded, result.textless = flattenText(item.Result.Content)
+		call.text = jsonLine(item.Arguments)
+		result.text, result.textless = flattenText(item.Result.Content)
 		if item.Error != nil {
-			result.recorded = item.Error.Message
+			result.text = item.Error.Message
 		}
 	default:
 		return true

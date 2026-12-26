@@ -106,30 +106,23 @@ type event struct {
 	line         int
 	origin       EventOrigin
 	parentCallID string
-	recorded     recordedText
 	role         Role
 	sandbox      *Sandbox
 	structured   bool
 	subagent     bool
+	text         recordedText
 	textless     []string
 	timestamp    time.Time
 	tool         string
 }
 
-func (e *event) text() []byte {
-	if e.recorded == nil {
-		return nil
-	}
-	return e.recorded.decode()
-}
-
 // input returns the arguments of a structured call, or the zero jsonValue when
 // its text is not one JSON value.
 func (e *event) input() jsonValue {
-	if line, ok := e.recorded.(jsonLine); ok {
+	if line, ok := e.text.(jsonLine); ok {
 		return jsonValue(line)
 	}
-	text, _ := e.recorded.(jsonText)
+	text, _ := e.text.(jsonText)
 	return text.parse()
 }
 
@@ -677,7 +670,7 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 		}
 		hit.position = position
 		if capture != nil && !undated && pending.mayMatch(&hit, query, entry.session.Harness, len(result.hits)) {
-			hit.setText(e.text(), capture.MaxBytes)
+			hit.setText(e.text.decode(), capture.MaxBytes)
 		}
 		result.hits = append(result.hits, hit)
 		return true
@@ -767,21 +760,24 @@ func matchEvent(e *event, query SearchQuery) (Hit, bool) {
 // an excerpt of the text around the pattern's match.
 func (q SearchQuery) matchText(e *event) (string, bool) {
 	if q.Pattern == nil && len(q.Args) == 0 {
-		return excerpt(e.text(), nil), true
+		return excerpt(e.text.decode(), nil), true
 	}
 	if e.structured {
 		if input := e.input(); input.present() {
 			m := q.matchInput(input)
-			if m.matched() && q.Pattern == nil {
-				return excerpt(e.text(), nil), true
+			if !m.matched() {
+				return "", false
 			}
-			return m.excerpt, m.matched()
+			if q.Pattern == nil {
+				return excerpt(e.text.decode(), nil), true
+			}
+			return m.excerpt, true
 		}
 	}
 	if len(q.Args) != 0 {
 		return "", false
 	}
-	text := e.text()
+	text := e.text.decode()
 	loc := q.needle.findIndex(q.Pattern, text)
 	if loc == nil {
 		return "", false

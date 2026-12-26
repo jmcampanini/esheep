@@ -2,7 +2,6 @@ package session
 
 import (
 	"encoding/json/jsontext"
-	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -15,7 +14,7 @@ import (
 type recordShape struct {
 	harness string
 	name    string
-	decode  func(data []byte) error
+	decode  func(data []byte) bool
 	// perMille is how many of a thousand records in the harness's transcripts
 	// have this shape. Shapes that only stress the decoder have none.
 	perMille int
@@ -26,27 +25,17 @@ type recordShape struct {
 	build func(g syntheticSource, size int) string
 }
 
-var errUnfit = errors.New("record does not fit its destination")
-
-func decodeAs[T any](data []byte) error {
+func decodeAs[T any](data []byte) bool {
 	index := recordIndexes.Get().(*jsonIndex)
 	defer recordIndexes.Put(index)
-	var record T
-	if !index.parse(data).decode(&record) {
-		return errUnfit
-	}
-	return nil
+	return index.parse(data).decode(new(T))
 }
 
-func decodeCodexAs[T any](data []byte) error {
+func decodeCodexAs[T any](data []byte) bool {
 	index := recordIndexes.Get().(*jsonIndex)
 	defer recordIndexes.Put(index)
 	var envelope codexEnvelope
-	var payload T
-	if !index.parse(data).decode(&envelope) || !envelope.Payload.decode(&payload) {
-		return errUnfit
-	}
-	return nil
+	return index.parse(data).decode(&envelope) && envelope.Payload.decode(new(T))
 }
 
 func quoteJSON(text string) string {

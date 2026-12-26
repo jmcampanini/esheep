@@ -172,7 +172,7 @@ func claudeUserEvents(envelope *claudeEnvelope, base event, calls claudeCalls, v
 	base.kind = KindMessage
 	content := decodeNested[claudeUserMessage](envelope.Message).Content
 	if text := content.asText(); !envelope.IsMeta && !text.empty() {
-		base.origin, base.role, base.recorded = envelope.eventOrigin(), RoleUser, text
+		base.origin, base.role, base.text = envelope.eventOrigin(), RoleUser, text
 		return visit(base)
 	}
 	items := decodeNested[[]claudeContentItem](content)
@@ -203,7 +203,7 @@ func claudeUserEvents(envelope *claudeEnvelope, base event, calls claudeCalls, v
 					origin = new(envelope.eventOrigin())
 				}
 				e := base
-				e.origin, e.role, e.recorded = *origin, RoleUser, item.Text
+				e.origin, e.role, e.text = *origin, RoleUser, item.Text
 				if !visit(e) {
 					return false
 				}
@@ -213,7 +213,7 @@ func claudeUserEvents(envelope *claudeEnvelope, base event, calls claudeCalls, v
 			e.callID, e.kind, e.origin = item.ToolUseID.String(), KindToolResult, EventOrigin{Kind: EventOriginTool}
 			e.role, e.tool = RoleTool, calls[e.callID].name
 			e.sandbox = calls.resultSandbox(e.callID, sandboxed)
-			e.recorded, e.textless = flattenText(item.Content)
+			e.text, e.textless = flattenText(item.Content)
 			e.failed = item.IsError != nil && *item.IsError
 			if !visit(e) {
 				return false
@@ -253,7 +253,7 @@ func claudeAssistantEvents(items []claudeContentItem, base event, calls claudeCa
 		case "text":
 			if !item.Text.empty() {
 				e := base
-				e.role, e.recorded = RoleAssistant, item.Text
+				e.role, e.text = RoleAssistant, item.Text
 				if !visit(e) {
 					return false
 				}
@@ -267,7 +267,7 @@ func claudeAssistantEvents(items []claudeContentItem, base event, calls claudeCa
 			if e.callID != "" {
 				calls[e.callID] = claudeCall{name: e.tool, sandbox: e.sandbox}
 			}
-			e.recorded, e.structured = jsonLine(item.Input), true
+			e.text, e.structured = jsonLine(item.Input), true
 			if !visit(e) {
 				return false
 			}

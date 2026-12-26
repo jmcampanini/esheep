@@ -385,8 +385,8 @@ func TestDecodeRecordMatchesReferenceOnSyntheticRecords(t *testing.T) {
 	for seed, shape := range recordShapes() {
 		for _, size := range shape.sizes {
 			data := []byte(shape.build(newSyntheticSource(uint64(seed)), size))
-			if err := shape.decode(data); err != nil {
-				t.Fatalf("%s/%s: %v", shape.harness, shape.name, err)
+			if !shape.decode(data) {
+				t.Fatalf("%s/%s: the record does not fit", shape.harness, shape.name)
 			}
 			checkAgainstReference(t, data)
 		}

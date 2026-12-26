@@ -17,15 +17,12 @@ func skipSpace(data []byte, i int) int {
 	return i
 }
 
-func hasLiteral(data []byte, i int, literal string) bool {
-	return len(data)-i >= len(literal) && string(data[i:i+len(literal)]) == literal
-}
-
 func skipLiteral(data []byte, i int, literal string) int {
-	if !hasLiteral(data, i, literal) {
+	end := i + len(literal)
+	if end > len(data) || string(data[i:end]) != literal {
 		return -1
 	}
-	return i + len(literal)
+	return end
 }
 
 func skipNumber(data []byte, i int) int {

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/binary"
 	"math"
 	"math/bits"
 	"regexp"
@@ -47,10 +48,7 @@ func (n *needle) findIndex(pattern *regexp.Regexp, text []byte) []int {
 	if start < 0 {
 		return nil
 	}
-	return shifted(pattern.FindIndex(text[start:]), start)
-}
-
-func shifted(loc []int, start int) []int {
+	loc := pattern.FindIndex(text[start:])
 	if loc != nil {
 		loc[0] += start
 		loc[1] += start
@@ -221,7 +219,8 @@ func (a *anchor) next(text []byte, from int) int {
 	farMask, farValue := uint64(a.far.mask)*low, uint64(a.far.value)*low
 	i := from
 	for ; i <= len(far)-8; i += 8 {
-		differences := ((word(near[i:i+8]) | nearMask) ^ nearValue) | ((word(far[i:i+8]) | farMask) ^ farValue)
+		nearWord, farWord := binary.LittleEndian.Uint64(near[i:i+8]), binary.LittleEndian.Uint64(far[i:i+8])
+		differences := ((nearWord | nearMask) ^ nearValue) | ((farWord | farMask) ^ farValue)
 		if zeros := (differences - low) &^ differences & high; zeros != 0 {
 			return i + bits.TrailingZeros64(zeros)/8
 		}
@@ -232,12 +231,6 @@ func (a *anchor) next(text []byte, from int) int {
 		}
 	}
 	return -1
-}
-
-func word(b []byte) uint64 {
-	_ = b[7]
-	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
-		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
 }
 
 // byteSet holds the bytes that equal value once the bits of mask are set.

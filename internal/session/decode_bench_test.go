@@ -16,8 +16,8 @@ func BenchmarkDecodeRecord(b *testing.B) {
 				b.SetBytes(int64(len(data)))
 				b.ReportAllocs()
 				for b.Loop() {
-					if err := shape.decode(data); err != nil {
-						b.Fatal(err)
+					if !shape.decode(data) {
+						b.Fatal("the record does not fit")
 					}
 				}
 			})
@@ -50,7 +50,7 @@ func BenchmarkScanTranscript(b *testing.B) {
 				for b.Loop() {
 					malformed, err := test.adapter.scan(path, func(e event) bool {
 						if texts == "read" {
-							e.text()
+							e.text.decode()
 						}
 						return true
 					})

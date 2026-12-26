@@ -139,7 +139,7 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 				return true
 			}
 			again, matched := matchEvent(&e, query)
-			return replace(position, again, matched, e.text())
+			return replace(position, again, matched, e.text.decode())
 		})
 	}
 	if err != nil {

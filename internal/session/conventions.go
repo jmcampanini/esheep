@@ -61,7 +61,7 @@ func recognizeConvention(a adapter, s *Session) error {
 			return true
 		}
 		line = e.line
-		blocks = append(blocks, string(e.text()))
+		blocks = append(blocks, string(e.text.decode()))
 		return true
 	})
 	if err != nil {

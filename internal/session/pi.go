@@ -111,7 +111,7 @@ func piMessageEvents(message piMessage, base event, visit func(event) bool) bool
 			case "text":
 				if !block.Text.empty() {
 					e := base
-					e.role, e.recorded = role, block.Text
+					e.role, e.text = role, block.Text
 					if !visit(e) {
 						return false
 					}
@@ -119,7 +119,7 @@ func piMessageEvents(message piMessage, base event, visit func(event) bool) bool
 			case "toolCall":
 				e := base
 				e.callID, e.kind, e.origin = block.ID.String(), KindToolCall, EventOrigin{Kind: EventOriginAgent}
-				e.role, e.tool, e.recorded, e.structured = RoleTool, block.Name.String(), jsonLine(block.Arguments), true
+				e.role, e.tool, e.text, e.structured = RoleTool, block.Name.String(), jsonLine(block.Arguments), true
 				if !visit(e) {
 					return false
 				}
@@ -134,7 +134,7 @@ func piMessageEvents(message piMessage, base event, visit func(event) bool) bool
 				base.textless = appendDistinctType(base.textless, kind)
 			}
 		}
-		base.role, base.tool, base.recorded = RoleTool, message.ToolName.String(), joinText(parts)
+		base.role, base.tool, base.text = RoleTool, message.ToolName.String(), joinText(parts)
 		base.callID, base.kind, base.origin = message.ToolCallID.String(), KindToolResult, EventOrigin{Kind: EventOriginTool}
 		base.failed = message.IsError != nil && *message.IsError
 		return visit(base)
