@@ -239,12 +239,17 @@ func TestDecodedTextOutlivesItsRecord(t *testing.T) {
 }
 
 func TestDecodeRecordMatchesReferenceOnSyntheticRecords(t *testing.T) {
-	for _, record := range syntheticRecords() {
-		data := []byte(record.data)
-		checkAgainstReference(t, data)
-		var envelope codexEnvelope
-		if decodeRecord(data, &envelope) == nil && envelope.Payload != nil {
-			checkAgainstReference(t, envelope.Payload)
+	for seed, shape := range recordShapes() {
+		for _, size := range shape.sizes {
+			data := []byte(shape.build(newSyntheticSource(uint64(seed)), size))
+			if err := shape.decode(data); err != nil {
+				t.Fatalf("%s/%s: %v", shape.harness, shape.name, err)
+			}
+			checkAgainstReference(t, data)
+			var envelope codexEnvelope
+			if decodeRecord(data, &envelope) == nil && envelope.Payload != nil {
+				checkAgainstReference(t, envelope.Payload)
+			}
 		}
 	}
 }
@@ -266,9 +271,9 @@ func TestDecodeRecordMatchesReferenceOnGeneratedRecords(t *testing.T) {
 }
 
 func FuzzDecodeRecord(f *testing.F) {
-	for _, record := range syntheticRecords() {
-		if len(record.data) < 10_000 {
-			f.Add([]byte(record.data))
+	for _, shape := range recordShapes() {
+		if size := shape.sizes[0]; size < 10_000 {
+			f.Add([]byte(shape.build(newSyntheticSource(1), size)))
 		}
 	}
 	for seed := range uint64(200) {
@@ -394,7 +399,11 @@ func (g recordGenerator) value(depth int) string {
 
 func (g recordGenerator) text() string {
 	var b strings.Builder
-	for range g.IntN(5) {
+	pieces := g.IntN(5)
+	if g.IntN(10) == 0 {
+		pieces = g.IntN(150)
+	}
+	for range pieces {
 		b.WriteString(g.pick("a", "text", "0123456789abcdef", "é", "日本", "🚀", `\n`, `\"`, `\\`, `\/`, `\u0041`, `\u00E9`, `\ud83d\ude80`, `\ud83d`, `\ude80`, "\xff", "\xe6\x97", "\x7f"))
 	}
 	return `"` + b.String() + `"`

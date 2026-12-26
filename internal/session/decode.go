@@ -242,8 +242,8 @@ func sliceDecoder(t reflect.Type) valueDecoder {
 // are unique under case folding, so at most one field matches a member.
 type structDecoder struct {
 	fields []structField
-	// nameLengths has bit n set when a field name has n bytes.
-	nameLengths uint64
+	// nameBits is the union of the nameBit of every field name.
+	nameBits uint64
 }
 
 type structField struct {
@@ -259,19 +259,27 @@ func newStructDecoder(t reflect.Type) *structDecoder {
 			continue
 		}
 		name := field.Tag.Get("json")
-		if name == "" || strings.ContainsAny(name, ",-") || len(name) >= 64 || s.field([]byte(name), true) != nil {
+		if name == "" || strings.ContainsAny(name, ",-") || s.field([]byte(name), true) != nil {
 			panic(fmt.Sprintf("field %s of %v needs a json tag that holds only a distinct name", field.Name, t))
 		}
 		s.fields = append(s.fields, structField{decode: decoderFor(field.Type), index: field.Index, name: []byte(name)})
-		s.nameLengths |= 1 << len(name)
+		s.nameBits |= nameBit([]byte(name))
 	}
 	return s
+}
+
+// nameBit maps an ASCII name to one bit that does not depend on its case.
+func nameBit(name []byte) uint64 {
+	if len(name) == 0 {
+		return 0
+	}
+	return 1 << ((len(name) + 7*int(name[0]|0x20)) % 64)
 }
 
 // field returns the field that a member name matches, or nil. A plain name is
 // ASCII, so only a field name of the same length can match it.
 func (s *structDecoder) field(name []byte, plain bool) *structField {
-	if plain && s.nameLengths>>len(name)&1 == 0 {
+	if plain && s.nameBits&nameBit(name) == 0 {
 		return nil
 	}
 	for i := range s.fields {
@@ -382,69 +390,10 @@ func (d *recordDecoder) unquote(i int) (content []byte, plain bool, end int) {
 		d.scratch, _ = jsontext.AppendUnquote(d.scratch[:0], d.data[i:end])
 		return d.scratch, false, end
 	case escaped:
-		return d.unescape(content), false, end
+		if len(d.scratch) < len(content) {
+			d.scratch = make([]byte, max(len(content), 2*len(d.scratch)))
+		}
+		return unescape(d.scratch[:len(content)], content), false, end
 	}
 	return content, !unicode, end
-}
-
-// unescape decodes the escapes in content, which holds valid UTF-8 and valid
-// escapes. No escape is shorter than what it stands for, so the output offset
-// never passes the input offset, and a copy that overshoots a run stays inside
-// the output until the next copy overwrites the excess.
-func (d *recordDecoder) unescape(content []byte) []byte {
-	if len(d.scratch) < len(content) {
-		d.scratch = make([]byte, max(len(content), 2*len(d.scratch)))
-	}
-	out := d.scratch[:len(content)]
-	i, n := 0, 0
-	for len(content)-i >= 2*blockSize {
-		block := i
-		slashes := findSlashes((*[blockSize]byte)(content[block:]))
-		for slashes != 0 {
-			at := bits.TrailingZeros64(slashes)
-			*(*[blockSize]byte)(out[n:]) = *(*[blockSize]byte)(content[i:])
-			n += block + at - i
-			i = block + at
-			size := 2
-			if escape := content[i+1]; escape != 'u' {
-				out[n] = unescaped[escape]
-				n++
-			} else {
-				var r rune
-				r, size = unescapeRune(content[i:])
-				n += utf8.EncodeRune(out[n:], r)
-			}
-			i += size
-			slashes &^= (1<<size - 1) << at
-		}
-		if rest := block + blockSize - i; rest > 0 {
-			*(*[blockSize]byte)(out[n:]) = *(*[blockSize]byte)(content[i:])
-			i, n = i+rest, n+rest
-		}
-	}
-	for i < len(content) {
-		if content[i] != '\\' {
-			out[n] = content[i]
-			i, n = i+1, n+1
-		} else if escape := content[i+1]; escape != 'u' {
-			out[n] = unescaped[escape]
-			i, n = i+2, n+1
-		} else {
-			r, size := unescapeRune(content[i:])
-			i, n = i+size, n+utf8.EncodeRune(out[n:], r)
-		}
-	}
-	return out[:n]
-}
-
-// findSlashes maps the backslashes in block to bits.
-func findSlashes(block *[blockSize]byte) uint64 {
-	return slashBits(binary.LittleEndian.Uint64(block[0:])) |
-		slashBits(binary.LittleEndian.Uint64(block[8:]))<<8 |
-		slashBits(binary.LittleEndian.Uint64(block[16:]))<<16 |
-		slashBits(binary.LittleEndian.Uint64(block[24:]))<<24 |
-		slashBits(binary.LittleEndian.Uint64(block[32:]))<<32 |
-		slashBits(binary.LittleEndian.Uint64(block[40:]))<<40 |
-		slashBits(binary.LittleEndian.Uint64(block[48:]))<<48 |
-		slashBits(binary.LittleEndian.Uint64(block[56:]))<<56
 }

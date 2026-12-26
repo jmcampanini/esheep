@@ -178,7 +178,7 @@ func bytesBelow(word, c uint64) uint64 {
 // whether the contents hold escapes and whether they may hold bytes beyond
 // ASCII.
 func scanString(data []byte, i int) (end int, escaped, unicode bool) {
-	const shortWords = 4
+	const shortWords = 8
 	var seen uint64
 	for range shortWords {
 		if len(data)-i < wordSize {
@@ -310,19 +310,76 @@ var hexDigits = func() (values [256]uint8) {
 	return values
 }()
 
-// unescapeRune decodes the valid \u escape that starts text, with its low half
-// when it is a surrogate pair, and returns the length of what it decoded.
-func unescapeRune(text []byte) (rune, int) {
-	r := hexRune(text[2:6])
-	if !utf16.IsSurrogate(r) {
-		return r, 6
-	}
-	if len(text) >= 12 && text[6] == '\\' && text[7] == 'u' {
-		if pair := utf16.DecodeRune(r, hexRune(text[8:12])); pair != utf8.RuneError {
-			return pair, 12
+// unescape decodes content, which holds valid UTF-8 and valid escapes, into out
+// and returns the part it filled. No escape is shorter than what it stands for,
+// so out needs the length of content, and a block copied past the end of a run
+// stays inside out until later output overwrites the excess.
+func unescape(out, content []byte) []byte {
+	i, n := 0, 0
+	for len(content)-i >= 2*blockSize {
+		start := i
+		slashes := findSlashes((*[blockSize]byte)(content[start:]))
+		for slashes != 0 {
+			run := start + bits.TrailingZeros64(slashes) - i
+			*(*[blockSize]byte)(out[n:]) = *(*[blockSize]byte)(content[i:])
+			i, n = i+run, n+run
+			if escape := content[i+1]; escape != 'u' {
+				out[n] = unescaped[escape]
+				i, n = i+2, n+1
+			} else {
+				i, n = unescapeRune(out, content, i, n)
+			}
+			slashes &= ^uint64(0) << (i - start)
+		}
+		if run := start + blockSize - i; run > 0 {
+			*(*[blockSize]byte)(out[n:]) = *(*[blockSize]byte)(content[i:])
+			i, n = i+run, n+run
 		}
 	}
-	return utf8.RuneError, 6
+	for i < len(content) {
+		if content[i] != '\\' {
+			out[n] = content[i]
+			i, n = i+1, n+1
+		} else if escape := content[i+1]; escape != 'u' {
+			out[n] = unescaped[escape]
+			i, n = i+2, n+1
+		} else {
+			i, n = unescapeRune(out, content, i, n)
+		}
+	}
+	return out[:n]
+}
+
+// unescapeRune decodes the \u escape at offset i of content to offset n of out,
+// and returns the offsets after both. A surrogate pair is one escape, and an
+// unpaired surrogate stands for the replacement character.
+func unescapeRune(out, content []byte, i, n int) (int, int) {
+	const size = len(`\u0000`)
+	r := hexRune(content[i+2 : i+size])
+	i += size
+	if utf16.IsSurrogate(r) {
+		high := r
+		r = utf8.RuneError
+		if len(content)-i >= size && content[i] == '\\' && content[i+1] == 'u' {
+			r = utf16.DecodeRune(high, hexRune(content[i+2:i+size]))
+		}
+		if r != utf8.RuneError {
+			i += size
+		}
+	}
+	return i, n + utf8.EncodeRune(out[n:], r)
+}
+
+// findSlashes maps the backslashes in block to bits.
+func findSlashes(block *[blockSize]byte) uint64 {
+	return slashBits(binary.LittleEndian.Uint64(block[0:])) |
+		slashBits(binary.LittleEndian.Uint64(block[8:]))<<8 |
+		slashBits(binary.LittleEndian.Uint64(block[16:]))<<16 |
+		slashBits(binary.LittleEndian.Uint64(block[24:]))<<24 |
+		slashBits(binary.LittleEndian.Uint64(block[32:]))<<32 |
+		slashBits(binary.LittleEndian.Uint64(block[40:]))<<40 |
+		slashBits(binary.LittleEndian.Uint64(block[48:]))<<48 |
+		slashBits(binary.LittleEndian.Uint64(block[56:]))<<56
 }
 
 func hexRune(digits []byte) rune {
