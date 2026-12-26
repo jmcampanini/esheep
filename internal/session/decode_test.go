@@ -255,18 +255,23 @@ func TestDecodeRecordMatchesReferenceOnSyntheticRecords(t *testing.T) {
 }
 
 func TestDecodeRecordMatchesReferenceOnGeneratedRecords(t *testing.T) {
-	const records = 20_000
-	rejected := 0
-	for seed := range uint64(records) {
-		g := recordGenerator{rand.New(rand.NewPCG(seed, 0))}
-		data := g.record()
-		checkAgainstReference(t, data)
-		if decodeRecord(data, new(claudeEnvelope)) != nil {
-			rejected++
-		}
-	}
-	if rejected < records/10 || rejected > records*9/10 {
-		t.Errorf("%d of %d generated records failed, want a mix", rejected, records)
+	const chunks, chunkRecords = 20, 1000
+	for chunk := range uint64(chunks) {
+		t.Run(fmt.Sprint(chunk), func(t *testing.T) {
+			t.Parallel()
+			rejected := 0
+			for i := range uint64(chunkRecords) {
+				g := recordGenerator{rand.New(rand.NewPCG(chunk*chunkRecords+i, 0))}
+				data := g.record()
+				checkAgainstReference(t, data)
+				if decodeRecord(data, new(claudeEnvelope)) != nil {
+					rejected++
+				}
+			}
+			if rejected < chunkRecords/10 || rejected > chunkRecords*9/10 {
+				t.Errorf("%d of %d generated records failed, want a mix", rejected, chunkRecords)
+			}
+		})
 	}
 }
 
