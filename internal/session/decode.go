@@ -236,12 +236,14 @@ func (s *structDecoder) decode(x *jsonIndex, at int, v reflect.Value) bool {
 		return false
 	}
 	end := x.node(at).next
-	for name := at + 1; name < end; name = x.node(name + 1).next {
+	for name := at + 1; name < end; {
+		value := name + 1
 		plain := !x.node(name).escaped && !x.node(name).unicode
 		field := s.field(x.decodeString(name, &x.scratch), plain)
-		if field != nil && !field.decode(x, name+1, v.FieldByIndex(field.index)) {
+		if field != nil && !field.decode(x, value, v.FieldByIndex(field.index)) {
 			return false
 		}
+		name = x.node(value).next
 	}
 	return true
 }
