@@ -99,17 +99,14 @@ func (e *extraction) visitBranches(branches []*syntax.Regexp) {
 // extendRunes ends the run at a rune without a fixed spelling: Go reads every
 // byte of invalid UTF-8 as U+FFFD.
 func (e *extraction) extendRunes(runes []rune) {
-	var spellings character
-	for _, r := range runes {
-		if r == utf8.RuneError || !utf8.ValidRune(r) {
-			spellings = nil
-			break
-		}
-		spellings = append(spellings, string(r))
-	}
-	if spellings == nil {
+	unfixed := func(r rune) bool { return r == utf8.RuneError || !utf8.ValidRune(r) }
+	if len(runes) == 0 || slices.ContainsFunc(runes, unfixed) {
 		e.gap()
 		return
+	}
+	var spellings character
+	for _, r := range runes {
+		spellings = append(spellings, string(r))
 	}
 	e.extend([]literal{{spellings}})
 }
