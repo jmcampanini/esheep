@@ -88,14 +88,15 @@ whatever the page.
 Text output begins with the same summary: matched, searched, and returned
 counts, the sources, the next cursor when more sessions remain, and the line
 for each requested ID. Each session then begins with its harness, id= followed
-by the full session ID, start time, project directories, title where one is
-recorded, archive state, and origin. The canonical transcript path follows on
-the next line only for a session that shares its ID, as 'Shared IDs' below
-describes. A session with omitted hits ends with a line counting them, which
-are the earlier ones under --from-end. With --full-text each hit's text
-follows its line, indented four spaces, with a note after text the cap cut.
-Text output labels calls as call:<tool> and results as result:<tool>, using ?
-for an unknown tool name, and shows origin and recorded call IDs.
+by the full session ID, recorded start time (or file modification time when
+unavailable), project directories, title where one is recorded, archive state,
+and origin. The canonical transcript path follows on the next line only for a
+session that shares its ID, as 'Shared IDs' below describes. A session with
+omitted hits ends with a line counting them, which are the earlier ones under
+--from-end. With --full-text each hit's text follows its line, indented four
+spaces, with a note after text the cap cut. Text output labels calls as
+call:<tool> and results as result:<tool>, using ? for an unknown tool name,
+and shows origin and recorded call IDs.
 
 Search sessions also contain "hits", the returned matching events;
 "matched_hits", every matching event in the session; and "omitted_hits", the
