@@ -343,7 +343,7 @@ func TestReadRejectsIDsThatDoNotNameOneSession(t *testing.T) {
 	writeTranscript(t, second, time.Now(), `{"type":"user","message":{"content":"copied"}}`)
 
 	absent, err := Read(context.Background(), roots, ReadQuery{ID: "11111111-aaaa", Lines: []LineRange{{1, 1}}})
-	if err == nil || err.Error() != `no session has ID "11111111-aaaa"; 'sessions list --subagents' prints the IDs` || len(absent.Events) != 0 {
+	if err == nil || err.Error() != `no session has ID "11111111-aaaa"; 'sessions list --subagents --all' prints the IDs` || len(absent.Events) != 0 {
 		t.Errorf("Read(ID prefix) = %d events, error %v; want a no-session failure", len(absent.Events), err)
 	}
 

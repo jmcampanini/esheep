@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,6 +40,50 @@ func decodeSelection(t *testing.T, result processResult) selection {
 	return report
 }
 
+func TestListKeepsTheTwentyMostRecentSessionsUnlessAskedForMore(t *testing.T) {
+	home := filepath.Join(workDir, "default-limit", "home")
+	environment := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	var everyID []string
+	for day := 22; day >= 1; day-- {
+		id := fmt.Sprintf("day-%02d", day)
+		everyID = append(everyID, id)
+		writeSessionTranscript(t, filepath.Join(home, ".claude", "projects", "project", id+".jsonl"),
+			fmt.Sprintf(`{"type":"user","timestamp":"2026-01-%02dT10:00:00Z","message":{"content":"needle"}}`, day))
+	}
+	list := func(flags ...string) processResult {
+		return runEsheep(t, environment, append([]string{"sessions", "list", "--harness", "claude"}, flags...)...)
+	}
+	every, recent := strings.Join(everyID, " "), strings.Join(everyID[:20], " ")
+
+	for _, tc := range []struct {
+		flags   []string
+		ids     string
+		matched int
+		omitted int
+	}{
+		{ids: recent, matched: 22, omitted: 2},
+		{flags: []string{"--limit", "21"}, ids: strings.Join(everyID[:21], " "), matched: 22, omitted: 1},
+		{flags: []string{"--all"}, ids: every, matched: 22},
+		{flags: []string{"--id", strings.Join(everyID, ",")}, ids: every, matched: 22},
+		{flags: []string{"--id", strings.Join(everyID, ","), "--limit", "1"}, ids: "day-22", matched: 22, omitted: 21},
+	} {
+		got := decodeSelection(t, list(append([]string{"--json"}, tc.flags...)...))
+		if got.ids() != tc.ids || got.MatchedSessions != tc.matched || got.OmittedSessions != tc.omitted {
+			t.Errorf("list %v = %+v, want %s of %d sessions with %d omitted", tc.flags, got, tc.ids, tc.matched, tc.omitted)
+		}
+	}
+
+	text := list()
+	assertSuccess(t, text)
+	if !strings.HasPrefix(text.stdout, "Showing 20 of 22 sessions; 2 omitted. Raise --limit or pass --all for more.\n") ||
+		!strings.Contains(text.stdout, "day-03.jsonl") || strings.Contains(text.stdout, "day-02.jsonl") {
+		t.Errorf("text list = %q, want an omission line and the 20 most recent sessions", text.stdout)
+	}
+	if all := list("--all"); strings.Contains(all.stdout, "omitted") || !strings.Contains(all.stdout, "day-01.jsonl") {
+		t.Errorf("text list --all = %q, want every session and no omission line", all.stdout)
+	}
+}
+
 func TestExcludedSessionsLeaveEveryPageAndCount(t *testing.T) {
 	home := filepath.Join(workDir, "exclusion", "home")
 	environment := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
@@ -66,7 +111,7 @@ func TestExcludedSessionsLeaveEveryPageAndCount(t *testing.T) {
 	}
 	text := list("--exclude-id", "task-1", "--limit", "1")
 	assertSuccess(t, text)
-	if !strings.HasPrefix(text.stdout, "Showing 1 of 3 sessions; 2 omitted by --limit.\n") || !strings.Contains(text.stdout, "task-2.jsonl") || strings.Contains(text.stdout, "task-1") {
+	if !strings.HasPrefix(text.stdout, "Showing 1 of 3 sessions; 2 omitted. Raise --limit or pass --all for more.\n") || !strings.Contains(text.stdout, "task-2.jsonl") || strings.Contains(text.stdout, "task-1") {
 		t.Errorf("text list = %q, want an omission line and task-2 only", text.stdout)
 	}
 

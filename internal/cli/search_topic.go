@@ -126,7 +126,7 @@ session on a page, which is how most sessions began and ended. Where a
 message's text blocks are decoded as separate events, these searches return
 only its first or last block. The last assistant event can be a progress
 update when the session stopped mid-turn. A session with no matching event
-is absent from a search, so 'sessions list' with the same filters shows
+is absent from a search, so 'sessions list --all' with the same filters shows
 which sessions a search left out. A page holds --limit sessions, so raise
 --limit or follow the cursor until "remaining_sessions" is 0, and raise
 --max-bytes when a hit reports "text_cut":

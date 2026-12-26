@@ -53,13 +53,16 @@ In text output each row carries the harness, session ID, recorded start time
 directories, title where one is recorded, and the canonical transcript path.
 Best-effort fields a grammar does not record appear as -.
 
---limit N keeps the N most recent sessions that pass every filter, and N must
-be at least 1. Without it list returns all of them. When it leaves sessions
+list keeps the 20 most recent sessions that pass every filter. --limit N keeps
+N instead, and N must be at least 1. --all keeps every one and cannot combine
+with --limit. With --id the default does not apply, so list returns every
+session the IDs select unless --limit is given. When a limit leaves sessions
 out, text output begins with a line counting them. The scan and its
 diagnostics cover every session either way. Reaching the limit exits 0.
 
 "matched_sessions" counts every session that passes the filters before
---limit, and "omitted_sessions" the ones --limit left out, 0 without it.
+the limit, and "omitted_sessions" the ones the limit left out. A script that
+needs every session passes --all or checks that "omitted_sessions" is 0.
 "searched_sessions" counts the sessions that passed every file and session
 filter and, under a period, were scanned for an event in it without a read
 error. Without a period it equals "matched_sessions". Text output ends with
@@ -131,7 +134,7 @@ transcripts the scan examined that carry the ID, sorted by path. Each has
 "harness", "path", and its own "status":
 
   matched             list: the session passed every filter, whether or not
-                      --limit left it out. search: it has at least one
+                      the limit left it out. search: it has at least one
                       matching event, on this page or another.
   no-matching-events  The transcript was searched. list: no event is in the
                       period. search: no event matched.
