@@ -137,8 +137,8 @@ ID the scan found on another session too, even when a filter, --limit, or the
 search left the other one out. They omit the path of every other session,
 which --json and 'sessions read' give. A scan does not read the IDs of
 transcripts that --since skips by modification time, that --harness or
---archive-state leaves out by location, or that are stored as subagents while
---subagents is off, so an ID shared only with one of those appears without a
+--archive-state leaves out by location, or, without --subagents and --id, that
+are stored as subagents. An ID shared only with one of those appears without a
 path. 'sessions read' looks among all of them and never picks one, so it fails
 and lists their paths.
 

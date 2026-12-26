@@ -10,8 +10,8 @@ import (
 
 func TestTextShowsThePathOfASessionThatSharesItsID(t *testing.T) {
 	home := filepath.Join(workDir, "shared-id-paths", "home")
-	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
-	for _, root := range []string{".pi/agent/sessions", ".codex/sessions", ".codex/archived_sessions"} {
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"), "ESHEEP_CLAUDE_COWORK_SESSIONS_PATH": "~/cowork"}
+	for _, root := range []string{"cowork", ".pi/agent/sessions", ".codex/sessions", ".codex/archived_sessions"} {
 		if err := os.MkdirAll(filepath.Join(home, root), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -44,9 +44,9 @@ func TestTextShowsThePathOfASessionThatSharesItsID(t *testing.T) {
 			text := runEsheep(t, env, append(append([]string{"sessions"}, test.args...), "--harness", "claude")...)
 			assertSuccess(t, text)
 			var printed []string
-			for _, field := range strings.Fields(text.stdout) {
-				if strings.HasPrefix(field, projects) {
-					printed = append(printed, field)
+			for line := range strings.Lines(text.stdout) {
+				if start := strings.Index(line, projects); start >= 0 {
+					printed = append(printed, strings.TrimSuffix(line[start:], "\n"))
 				}
 			}
 			if !reflect.DeepEqual(printed, test.want) {
