@@ -1,0 +1,4 @@
+{"type":"user","_audit_timestamp":"2026-08-20T10:04:00Z","message":{"role":"user","content":"Which tests failed?"}}
+{"type":"assistant","_audit_timestamp":"2026-08-20T10:04:01Z","message":{"role":"assistant","content":[{"type":"text","text":"The search tests failed."}]}}
+{"type":"user","_audit_timestamp":"2026-08-20T10:04:02Z","message":{"role":"user","content":"Run them again."}}
+{"type":"assistant","_audit_timestamp":"2026-08-20T10:04:03Z","parent_tool_use_id":"worker","message":{"role":"assistant","content":[{"type":"text","text":"The search tests failed in a child."}]}}

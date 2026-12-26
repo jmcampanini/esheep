@@ -1,0 +1,10 @@
+claude  2026-08-20 10:00  /demo  active  origin=unknown
+$HOME/claude/demo/example.jsonl
+Showing 1 of 3 events.
+PARTIAL: 1 --line value selected no event:
+  --line 9: past-end: past the end; the transcript ends at line 3
+
+  (1 event not shown)
+:2  assistant  2026-08-20 10:00:01  origin=agent
+    The search tests failed.
+  (1 event not shown)

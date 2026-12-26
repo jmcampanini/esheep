@@ -18,6 +18,15 @@
 - Keep command help and the README consistent with observable behavior.
 
 
+## End-to-end tests
+
+- Run the CLI workflows with `mise run e2e`. To test another executable, run `ESHEEP_E2E_BINARY=/path/to/esheep mise run e2e`.
+- Exercise the public CLI. Use synthetic session files and independently specified answers. Never commit personal transcripts.
+- Add or extend a workflow for new user-facing capabilities and fixes to user-visible regressions.
+- Preserve expectations during refactors, optimizations, dependency updates, and rewrites. Change them only for an intentional product change or a demonstrably incorrect expectation. Explain the reason in the PR. If the intended behavior is unclear, ask before changing it.
+- Review snapshot diffs individually and edit the expected text by hand. Never weaken assertions, drop coverage, or refresh snapshots just to make a failing test pass.
+
+
 ## Breaking changes
 
 - Use clean-break mode for every breaking change until this instruction is removed from this file.
