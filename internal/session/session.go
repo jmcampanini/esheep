@@ -6,6 +6,7 @@
 package session
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -680,14 +681,26 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 
 func scanRaw(path string, query SearchQuery, capture *TextCapture) ([]Hit, error) {
 	var hits []Hit
-	err := forEachLine(path, func(line int, data []byte) bool {
-		if hit, text, ok := matchRawLine(line, data, query); ok {
-			if capture != nil {
-				hit.setText(text, capture.MaxBytes)
+	line := 1
+	err := forEachBlock(path, func(block []byte) {
+		candidates := query.needle.sweep(block)
+		for start := 0; start < len(block); line++ {
+			candidate := candidates.next(start)
+			skipped := bytes.LastIndexByte(block[start:candidate], '\n') + 1
+			line += bytes.Count(block[start:start+skipped], []byte("\n"))
+			if candidate == len(block) {
+				return
 			}
-			hits = append(hits, hit)
+			start += skipped
+			data, _, _ := bytes.Cut(block[start:], []byte("\n"))
+			start += len(data) + 1
+			if hit, text, ok := matchRawLine(line, bytes.TrimRight(data, "\r"), query); ok {
+				if capture != nil {
+					hit.setText(text, capture.MaxBytes)
+				}
+				hits = append(hits, hit)
+			}
 		}
-		return true
 	})
 	return hits, err
 }

@@ -104,6 +104,49 @@ func (n *needle) start[T string | []byte](text T) int {
 	return -1
 }
 
+// sweep crosses a text of many lines from left to right, looking for lines that
+// a pattern may match. No occurrence of target i in the text begins at or after
+// the last offset asked for and before places[i], so each target crosses the
+// text once however often the others turn up.
+type sweep struct {
+	needle *needle
+	places []int
+	text   []byte
+}
+
+func (n *needle) sweep(text []byte) sweep {
+	s := sweep{needle: n, text: text}
+	if n != nil {
+		s.places = make([]int, len(n.targets))
+		for i := range s.places {
+			s.places[i] = -1
+		}
+	}
+	return s
+}
+
+// next returns an offset in the first line from from on that the pattern may
+// match, or the text's length when there is none. from never decreases.
+func (s *sweep) next(from int) int {
+	if s.needle == nil {
+		return from
+	}
+	first := len(s.text)
+	for i, place := range s.places {
+		if place < from {
+			found := s.needle.targets[i].find(s.text[from:])
+			if found < 0 {
+				place = len(s.text)
+			} else {
+				place = from + found
+			}
+			s.places[i] = place
+		}
+		first = min(first, place)
+	}
+	return first
+}
+
 // target is a literal and the anchor that finds it. The anchor's near byte is
 // at offset in every spelling of the literal's character at index.
 type target struct {
@@ -156,9 +199,9 @@ func newTarget(l literal) target {
 	return t
 }
 
-// find returns where the literal first begins or -1. It gives up and returns 0
-// before comparing places that only look like the literal costs more than the
-// regexp would.
+// find returns where the literal first begins or -1. It gives up before
+// comparing places that only look like the literal costs more than the regexp
+// would, and returns an offset before which the literal does not begin.
 func (t *target) find[T string | []byte](text T) int {
 	total := 0
 	for at := t.anchor.next(text, 0); at >= 0; at = t.anchor.next(text, at+1) {
@@ -168,7 +211,7 @@ func (t *target) find[T string | []byte](text T) int {
 		}
 		total += compared
 		if total > 64+2*at {
-			return 0
+			return max(0, at+1-maxLiteralBytes)
 		}
 	}
 	return -1
