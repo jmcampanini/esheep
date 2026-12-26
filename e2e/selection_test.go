@@ -58,18 +58,17 @@ func TestListKeepsTheTwentyMostRecentSessionsUnlessAskedForMore(t *testing.T) {
 	for _, tc := range []struct {
 		flags   []string
 		ids     string
-		matched int
 		omitted int
 	}{
-		{ids: recent, matched: 22, omitted: 2},
-		{flags: []string{"--limit", "21"}, ids: strings.Join(everyID[:21], " "), matched: 22, omitted: 1},
-		{flags: []string{"--all"}, ids: every, matched: 22},
-		{flags: []string{"--id", strings.Join(everyID, ",")}, ids: every, matched: 22},
-		{flags: []string{"--id", strings.Join(everyID, ","), "--limit", "1"}, ids: "day-22", matched: 22, omitted: 21},
+		{ids: recent, omitted: 2},
+		{flags: []string{"--limit", "21"}, ids: strings.Join(everyID[:21], " "), omitted: 1},
+		{flags: []string{"--all"}, ids: every},
+		{flags: []string{"--id", strings.Join(everyID, ",")}, ids: every},
+		{flags: []string{"--id", strings.Join(everyID, ","), "--limit", "1"}, ids: "day-22", omitted: 21},
 	} {
 		got := decodeSelection(t, list(append([]string{"--json"}, tc.flags...)...))
-		if got.ids() != tc.ids || got.MatchedSessions != tc.matched || got.OmittedSessions != tc.omitted {
-			t.Errorf("list %v = %+v, want %s of %d sessions with %d omitted", tc.flags, got, tc.ids, tc.matched, tc.omitted)
+		if got.ids() != tc.ids || got.MatchedSessions != 22 || got.OmittedSessions != tc.omitted {
+			t.Errorf("list %v = %+v, want %s of 22 sessions with %d omitted", tc.flags, got, tc.ids, tc.omitted)
 		}
 	}
 
