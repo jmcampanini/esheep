@@ -215,7 +215,8 @@ func affectsCompleteness(code string) bool {
 // session the filter selected; OmittedSessions counts those Limit left out.
 // SearchedSessions counts the sessions that passed every other filter and,
 // under a period, were scanned for an event in it. Its JSON form omits
-// Diagnostics, which commands print on stderr.
+// Diagnostics, which commands print on stderr, and SharedIDs, because every
+// JSON session has its path.
 type ListReport struct {
 	Complete         bool          `json:"complete"`
 	Diagnostics      []Diagnostic  `json:"-"`
@@ -225,14 +226,15 @@ type ListReport struct {
 	RequestedIDs     []RequestedID `json:"requested_ids"`
 	SearchedSessions int           `json:"searched_sessions"`
 	Sessions         []Session     `json:"sessions"`
+	SharedIDs        SharedIDs     `json:"-"`
 }
 
 // SearchReport contains the sessions whose transcripts matched a query.
-// MatchedSessions, MatchedHits, RequestedIDs, SearchedSessions, and Sources
-// describe the whole search; Sessions, RemainingSessions, HasMore, and
+// MatchedSessions, MatchedHits, RequestedIDs, SearchedSessions, SharedIDs, and
+// Sources describe the whole search; Sessions, RemainingSessions, HasMore, and
 // NextCursor describe the page Paginate selected. SearchedSessions counts the
 // sessions that passed the filters and were read without an error. Its JSON
-// form omits Diagnostics, as ListReport's does.
+// form omits Diagnostics and SharedIDs, as ListReport's does.
 type SearchReport struct {
 	Complete          bool          `json:"complete"`
 	Diagnostics       []Diagnostic  `json:"-"`
@@ -245,6 +247,7 @@ type SearchReport struct {
 	RequestedIDs      []RequestedID `json:"requested_ids"`
 	SearchedSessions  int           `json:"searched_sessions"`
 	Sessions          []Match       `json:"sessions"`
+	SharedIDs         SharedIDs     `json:"-"`
 	Sources           []Source      `json:"sources"`
 }
 
@@ -478,8 +481,8 @@ type located struct {
 // List inventories historical sessions under the configured roots, most
 // recently started first.
 func List(ctx context.Context, roots Roots, filter Filter) ListReport {
-	sessions, _, diagnostics, complete, requested := collect(ctx, roots, filter, false)
-	report := ListReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period()}
+	sessions, _, diagnostics, complete, requested, shared := collect(ctx, roots, filter, false)
+	report := ListReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), SharedIDs: shared}
 	if !filter.hasPeriod() {
 		for _, entry := range sessions {
 			report.Sessions = append(report.Sessions, entry.session)
@@ -574,8 +577,8 @@ func qualifiesInPeriod(entry located, filter Filter) periodScan {
 // at least one matching event, most recently started first. Paginate selects
 // a bounded part of the report.
 func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) SearchReport {
-	sessions, sources, diagnostics, complete, requested := collect(ctx, roots, filter, query.ScriptCalls)
-	report := SearchReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), Sources: sources}
+	sessions, sources, diagnostics, complete, requested, shared := collect(ctx, roots, filter, query.ScriptCalls)
+	report := SearchReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), SharedIDs: shared, Sources: sources}
 	if query.Pattern != nil {
 		query.needle = newNeedle(query.Pattern)
 	}
@@ -806,7 +809,8 @@ func (q SearchQuery) matchText(e *event) (string, bool) {
 // still collected. scriptCalls has Codex transcripts also yield the commands
 // and MCP calls a script ran without failing. The returned requestedIDs holds
 // the transcripts left out here; the caller records what became of the rest.
-func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool, *requestedIDs) {
+// The returned SharedIDs also counts the sessions the filters left out.
+func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) ([]located, []Source, []Diagnostic, bool, *requestedIDs, SharedIDs) {
 	requested := newRequestedIDs(filter.IDs)
 	var diagnostics []Diagnostic
 	selectedRoots := harnessRoots(roots, filter.Harnesses, scriptCalls)
@@ -815,6 +819,8 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 	}
 
 	complete := true
+	carried := make(map[string]struct{})
+	shared := make(SharedIDs)
 	var sessions []located
 	var sources []Source
 	seen := make(map[fileIdentity]struct{})
@@ -894,6 +900,12 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 				requested.record(meta.session, IDExcluded, reason)
 				continue
 			}
+			for _, name := range meta.session.names() {
+				if _, repeated := carried[name]; repeated {
+					shared[name] = struct{}{}
+				}
+				carried[name] = struct{}{}
+			}
 			if reason := filter.exclusion(meta.session); reason != "" {
 				requested.record(meta.session, IDExcluded, reason)
 				if reason == ReasonSubagent && len(filter.IDs) != 0 {
@@ -926,7 +938,7 @@ func collect(ctx context.Context, roots Roots, filter Filter, scriptCalls bool) 
 	sort.SliceStable(diagnostics, func(left, right int) bool {
 		return diagnostics[left].Path < diagnostics[right].Path
 	})
-	return sessions, sources, diagnostics, complete, requested
+	return sessions, sources, diagnostics, complete, requested, shared
 }
 
 type describedSession struct {

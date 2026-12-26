@@ -66,7 +66,7 @@ func TestExcludedSessionsLeaveEveryPageAndCount(t *testing.T) {
 	}
 	text := list("--exclude-id", "task-1", "--limit", "1")
 	assertSuccess(t, text)
-	if !strings.HasPrefix(text.stdout, "Showing 1 of 3 sessions; 2 omitted by --limit.\n") || !strings.Contains(text.stdout, "task-2.jsonl") || strings.Contains(text.stdout, "task-1") {
+	if !strings.HasPrefix(text.stdout, "Showing 1 of 3 sessions; 2 omitted by --limit.\n") || !strings.Contains(text.stdout, " task-2 ") || strings.Contains(text.stdout, "task-1") {
 		t.Errorf("text list = %q, want an omission line and task-2 only", text.stdout)
 	}
 

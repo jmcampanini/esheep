@@ -71,7 +71,7 @@ func TestCoworkCommandsUseConfiguredStorageAndSharedOutput(t *testing.T) {
 			t.Fatalf("search exit = %d, stderr = %q", code, stderr)
 		}
 		if !jsonOutput {
-			for _, want := range []string{"claude-cowork", "/work/api", "/work/docs", "Migration", "archived", path, ":1"} {
+			for _, want := range []string{"claude-cowork", "/work/api", "/work/docs", "Migration", "archived", "id=scope/group/local_main", ":1"} {
 				if !strings.Contains(stdout, want) {
 					t.Errorf("search output missing %q: %s", want, stdout)
 				}
@@ -585,7 +585,6 @@ func TestSessionsSearchWritesHitsGroupedBySession(t *testing.T) {
 	}
 	for _, want := range []string{
 		"claude  id=abc  2026-08-20 10:00  /Users/u/proj  Debug permissions",
-		"/roots/claude/p/abc.jsonl",
 		":2",
 		"result:Bash",
 		"2026-08-20 10:00:00",
@@ -790,8 +789,8 @@ func TestWorkCommandsUseSharedHomeOverridesAndLabelOutput(t *testing.T) {
 						t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 					}
 					if !test.json {
-						if !strings.Contains(stdout, "chatgpt-work") || !strings.Contains(stdout, path) || !strings.Contains(stdout, "archived") || !strings.Contains(stdout, "Plan the migration") {
-							t.Errorf("stdout = %q, want Work label, indexed title, and canonical path", stdout)
+						if !strings.Contains(stdout, "chatgpt-work") || !strings.Contains(stdout, "archived") || !strings.Contains(stdout, "Plan the migration") {
+							t.Errorf("stdout = %q, want Work label, archive state, and indexed title", stdout)
 						}
 						return
 					}

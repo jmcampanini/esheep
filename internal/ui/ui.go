@@ -20,8 +20,10 @@ import (
 )
 
 // WriteSessionList writes a human session inventory table, after a line
-// counting the sessions a limit left out, if any. After the table come a line
-// for each requested ID and the matched and searched counts.
+// counting the sessions a limit left out, if any. Only when a listed session
+// shares its ID does the table have a path column, filled in for such
+// sessions. After the table come a line for each requested ID and the matched
+// and searched counts.
 func WriteSessionList(writer io.Writer, report session.ListReport, color bool) error {
 	if report.OmittedSessions > 0 {
 		if _, err := fmt.Fprintf(writer, "Showing %d of %d sessions; %d omitted by --limit.\n",
@@ -29,10 +31,14 @@ func WriteSessionList(writer io.Writer, report session.ListReport, color bool) e
 			return err
 		}
 	}
-	headers := []string{"HARNESS", "ID", "STARTED", "ARCHIVE STATE", "ORIGIN", "PROJECTS", "TITLE", "PATH"}
+	headers := []string{"HARNESS", "ID", "STARTED", "ARCHIVE STATE", "ORIGIN", "PROJECTS", "TITLE"}
+	showPaths := slices.ContainsFunc(report.Sessions, func(entry session.Session) bool { return report.SharedIDs.Has(entry.ID) })
+	if showPaths {
+		headers = append(headers, "PATH")
+	}
 	rows := make([][]string, 0, len(report.Sessions))
 	for _, entry := range report.Sessions {
-		rows = append(rows, []string{
+		row := []string{
 			string(entry.Harness),
 			dashIfEmpty(clean(entry.ID)),
 			sessionTime(entry),
@@ -40,8 +46,15 @@ func WriteSessionList(writer io.Writer, report session.ListReport, color bool) e
 			formatOrigin(string(entry.Origin.Kind), entry.Origin.Evidence),
 			dashIfEmpty(clean(strings.Join(entry.Projects, ", "))),
 			dashIfEmpty(clean(entry.Title)),
-			clean(entry.Path),
-		})
+		}
+		if showPaths {
+			path := "-"
+			if report.SharedIDs.Has(entry.ID) {
+				path = clean(entry.Path)
+			}
+			row = append(row, path)
+		}
+		rows = append(rows, row)
 	}
 	if err := writeTable(writer, headers, rows, color); err != nil {
 		return err
@@ -70,10 +83,10 @@ func WriteSessionListJSON(writer io.Writer, report session.ListReport) error {
 
 // WriteSessionSearch writes a summary of the whole search, with a line for
 // each requested ID, then the page's matching sessions grouped with their
-// hits, each hit addressed as a line number within the canonical transcript
-// path and followed by its text when the report carries it. fromEnd says the
-// page kept each session's last hits, so the hits it left out come earlier in
-// the transcript.
+// hits, each hit addressed as a line number within the transcript and followed
+// by its text when the report carries it. Only a session that shares its ID
+// has its path. fromEnd says the page kept each session's last hits, so the
+// hits it left out come earlier in the transcript.
 func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd bool) error {
 	omitted := "more"
 	if fromEnd {
@@ -89,7 +102,7 @@ func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd b
 		if _, err := fmt.Fprintln(writer); err != nil {
 			return err
 		}
-		if err := writeSessionHeader(writer, entry.Session); err != nil {
+		if err := writeSessionHeader(writer, entry.Session, report.SharedIDs.Has(entry.ID)); err != nil {
 			return err
 		}
 		width := 0
@@ -124,7 +137,7 @@ func WriteSessionSearch(writer io.Writer, report session.SearchReport, fromEnd b
 // last line reports what the size cap left out. A partial report names its
 // missing line ranges before the events.
 func WriteSessionRead(writer io.Writer, report session.ReadReport) error {
-	if err := writeSessionHeader(writer, report.Session); err != nil {
+	if err := writeSessionHeader(writer, report.Session, true); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(writer, "Showing %d of %d %s.\n", len(report.Events), report.TotalEvents, plural(report.TotalEvents, "event", "events")); err != nil {
@@ -221,7 +234,9 @@ func WriteSessionReadJSON(writer io.Writer, report session.ReadReport) error {
 	return writeJSON(writer, report)
 }
 
-func writeSessionHeader(writer io.Writer, entry session.Session) error {
+// writeSessionHeader writes a line describing the session and, under showPath,
+// a line with its path.
+func writeSessionHeader(writer io.Writer, entry session.Session, showPath bool) error {
 	header := []string{string(entry.Harness), "id=" + clean(entry.ID), sessionTime(entry)}
 	if len(entry.Projects) != 0 {
 		header = append(header, clean(strings.Join(entry.Projects, ", ")))
@@ -231,7 +246,11 @@ func writeSessionHeader(writer io.Writer, entry session.Session) error {
 	}
 	header = append(header, sessionArchiveState(entry))
 	header = append(header, "origin="+formatOrigin(string(entry.Origin.Kind), entry.Origin.Evidence))
-	_, err := fmt.Fprintf(writer, "%s\n%s\n", strings.Join(header, "  "), clean(entry.Path))
+	text := strings.Join(header, "  ") + "\n"
+	if showPath {
+		text += clean(entry.Path) + "\n"
+	}
+	_, err := io.WriteString(writer, text)
 	return err
 }
 
