@@ -98,7 +98,7 @@ func readBlocks(input io.Reader, visit func([]byte)) error {
 			buffer = append(buffer, make([]byte, len(buffer))...)
 		}
 		n, err := input.Read(buffer[held:])
-		newline := bytes.LastIndexByte(buffer[held:held+n], '\n')
+		newline := lastNewline(buffer[held : held+n])
 		whole := held + newline + 1
 		held += n
 		if newline >= 0 {
@@ -115,6 +115,19 @@ func readBlocks(input io.Reader, visit func([]byte)) error {
 			return err
 		}
 	}
+}
+
+// lastNewline is bytes.LastIndexByte for a newline that may be far from the
+// end. Only bytes.IndexByte is vectorized.
+func lastNewline(text []byte) int {
+	const window = 1024
+	for end := len(text); end > 0; end -= window {
+		begin := max(0, end-window)
+		if bytes.IndexByte(text[begin:end], '\n') >= 0 {
+			return begin + bytes.LastIndexByte(text[begin:end], '\n')
+		}
+	}
+	return -1
 }
 
 func readLines(input io.Reader, visit func(int, []byte) bool) error {

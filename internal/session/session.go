@@ -686,14 +686,16 @@ func scanRaw(path string, query SearchQuery, capture *TextCapture) ([]Hit, error
 		candidates := query.needle.sweep(block)
 		for start := 0; start < len(block); line++ {
 			candidate := candidates.next(start)
-			lineStart := start + bytes.LastIndexByte(block[start:candidate], '\n') + 1
+			lineStart := start + lastNewline(block[start:candidate]) + 1
 			line += bytes.Count(block[start:lineStart], []byte("\n"))
 			if candidate == len(block) {
 				return
 			}
 			data, _, _ := bytes.Cut(block[lineStart:], []byte("\n"))
 			start = lineStart + len(data) + 1
-			if hit, text, ok := matchRawLine(line, bytes.TrimRight(data, "\r"), query); ok {
+			data = bytes.TrimRight(data, "\r")
+			loc := query.needle.findIndexFrom(query.Pattern, data, min(candidate-lineStart, len(data)))
+			if hit, text, ok := rawHit(line, data, loc); ok {
 				if capture != nil {
 					hit.setText(text, capture.MaxBytes)
 				}
@@ -704,8 +706,7 @@ func scanRaw(path string, query SearchQuery, capture *TextCapture) ([]Hit, error
 	return hits, err
 }
 
-func matchRawLine(line int, data []byte, query SearchQuery) (Hit, string, bool) {
-	loc := query.needle.findIndex(query.Pattern, data)
+func rawHit(line int, data []byte, loc []int) (Hit, string, bool) {
 	if loc == nil {
 		return Hit{}, "", false
 	}

@@ -51,6 +51,13 @@ func (n *needle) findIndex(pattern *regexp.Regexp, text []byte) []int {
 	return shifted(pattern.FindIndex(text[start:]), start)
 }
 
+// findIndexFrom is findIndex for a text in which no required literal begins
+// before offset.
+func (n *needle) findIndexFrom(pattern *regexp.Regexp, text []byte, offset int) []int {
+	start := n.lookBack(text, offset)
+	return shifted(pattern.FindIndex(text[start:]), start)
+}
+
 func (n *needle) findStringIndex(pattern *regexp.Regexp, text string) []int {
 	start := n.start(text)
 	if start < 0 {
@@ -88,21 +95,26 @@ func (n *needle) start[T string | []byte](text T) int {
 			if found < 0 || found >= first {
 				continue
 			}
-			if !n.leading {
-				return 0
-			}
 			first = found
 			part = part[:min(len(part), first+maxLiteralBytes)]
 		}
 		if first < searchWindow {
-			// Assertions before the literal look back one character. No match
-			// can start there because the literal does not.
-			begin := from + first
-			_, width := utf8.DecodeLastRuneInString(string(text[max(0, begin-utf8.UTFMax):begin]))
-			return begin - width
+			return n.lookBack(text, from+first)
 		}
 	}
 	return -1
+}
+
+// lookBack returns the offset from which the pattern finds the same match as in
+// the whole text when no required literal begins before offset. Assertions
+// before the literal look back one character. No match can start there because
+// the literal does not.
+func (n *needle) lookBack[T string | []byte](text T, offset int) int {
+	if n == nil || !n.leading {
+		return 0
+	}
+	_, width := utf8.DecodeLastRuneInString(string(text[max(0, offset-utf8.UTFMax):offset]))
+	return offset - width
 }
 
 // sweep crosses a text of many lines from left to right, looking for lines that

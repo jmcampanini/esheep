@@ -197,7 +197,7 @@ func TestRawSearchFindsTheLinesTheRegexpMatches(t *testing.T) {
 
 	for _, source := range []string{
 		"retry", "absent", "absent|retry", "refused|absent|naïve", `\bdisk\b`, "[a-z]+ retry", "x*retry$", "^retry", "^$", "[0-9]", ".",
-		strings.Repeat("s", 20), strings.Repeat("s", 20) + "|absent|refused", "[\\n ]retry", `retry\r`,
+		strings.Repeat("s", 20), strings.Repeat("s", 20) + "|absent|refused", "[\\n ]retry", `retry\r`, `\r|absent`, `\n|absent`, "[a-z]{3} retry",
 	} {
 		t.Run(source, func(t *testing.T) {
 			pattern := regexp.MustCompile("(?i)" + source)

@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -126,6 +127,22 @@ func TestReadBlocksReportsReadErrors(t *testing.T) {
 	input := io.MultiReader(strings.NewReader("a\nb"), iotest.ErrReader(io.ErrUnexpectedEOF))
 	if err := readBlocks(input, func([]byte) {}); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("error = %v, want %v", err, io.ErrUnexpectedEOF)
+	}
+}
+
+func TestLastNewline(t *testing.T) {
+	for _, size := range []int{0, 1, 1023, 1024, 1025, 5000} {
+		text := bytes.Repeat([]byte("x"), size)
+		if got := lastNewline(text); got != -1 {
+			t.Errorf("last newline of %d bytes without one = %d, want -1", size, got)
+		}
+		for at := range text {
+			text[0], text[at] = '\n', '\n'
+			if got := lastNewline(text); got != at {
+				t.Fatalf("last newline of %d bytes = %d, want %d", size, got, at)
+			}
+			text[at] = 'x'
+		}
 	}
 }
 
