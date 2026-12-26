@@ -193,3 +193,46 @@ func TestFollowCoworkChildHit(t *testing.T) {
 		t.Fatalf("wrong child response: %+v", read)
 	}
 }
+
+func TestFindWordsRecordedAsEscapes(t *testing.T) {
+	home := filepath.Join(workDir, "escapes", "home")
+	env := map[string]string{
+		"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"), "TZ": "UTC",
+		"ESHEEP_CLAUDE_SESSIONS_PATH": "~/claude", "ESHEEP_CODEX_HOME": "~/codex",
+	}
+	writeSessionTranscript(t, filepath.Join(home, "claude", "demo", "direct.jsonl"),
+		`{"type":"user","timestamp":"2026-08-20T12:00:00Z","message":{"content":"\u0072etry the \u2603 build"}}`,
+		`{"type":"assistant","timestamp":"2026-08-20T12:00:01Z","message":{"content":[{"type":"tool_use","id":"edit","name":"Edit","input":{"file_path": "src\/main.go"}}]}}`,
+		`{"type":"user","timestamp":"2026-08-20T12:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"edit","content":[{"type":"text","text":"say \"done\""},{"type":"text","text":"twice"}]}]}}`,
+	)
+	writeSessionTranscript(t, filepath.Join(home, "codex", "sessions", "nested.jsonl"),
+		`{"type":"session_meta","timestamp":"2026-08-20T10:00:00Z","payload":{"id":"nested"}}`,
+		`{"type":"response_item","timestamp":"2026-08-20T10:00:01Z","payload":{"type":"function_call","name":"shell","call_id":"run","arguments":"{\"command\":\"\\u0072etry\"}"}}`,
+	)
+	if err := os.MkdirAll(filepath.Join(home, "codex", "archived_sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	type found struct {
+		id   string
+		line int
+		text string
+	}
+	for pattern, want := range map[string][]found{
+		"retry":        {{"direct", 1, "retry the ☃ build"}, {"nested", 2, `{"command":"\u0072etry"}`}},
+		"☃":            {{"direct", 1, "retry the ☃ build"}},
+		"src/main":     {{"direct", 2, `{"file_path":"src\/main.go"}`}},
+		`say "done"`:   {{"direct", 3, "say \"done\"\ntwice"}},
+		`done"\stwice`: {{"direct", 3, "say \"done\"\ntwice"}},
+		"u0072":        nil,
+	} {
+		var got []found
+		for _, match := range sessionsJSON(t, env, "search", pattern, "--harness", "claude,codex", "--full-text").Sessions {
+			for _, hit := range match.Hits {
+				got = append(got, found{match.ID, hit.Line, hit.Text})
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("search %q: got %+v, want %+v", pattern, got, want)
+		}
+	}
+}
