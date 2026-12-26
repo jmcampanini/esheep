@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"path/filepath"
-	"strings"
 )
 
 // piAdapter reads Pi transcripts: one JSONL file per session under a
@@ -90,7 +89,7 @@ type piMessage struct {
 		Arguments json.RawMessage `json:"arguments"`
 		ID        string          `json:"id"`
 		Name      string          `json:"name"`
-		Text      string          `json:"text"`
+		Text      recordedString  `json:"text"`
 		Type      string          `json:"type"`
 	} `json:"content"`
 	IsError    *bool  `json:"isError"`
@@ -111,9 +110,9 @@ func piMessageEvents(message piMessage, base event, visit func(event) bool) bool
 		for _, block := range message.Content {
 			switch block.Type {
 			case "text":
-				if block.Text != "" {
+				if !block.Text.empty() {
 					e := base
-					e.role, e.text = role, block.Text
+					e.role, e.text = role, textOf(block.Text)
 					if !visit(e) {
 						return false
 					}
@@ -121,22 +120,22 @@ func piMessageEvents(message piMessage, base event, visit func(event) bool) bool
 			case "toolCall":
 				e := base
 				e.callID, e.kind, e.origin = block.ID, KindToolCall, EventOrigin{Kind: EventOriginAgent}
-				e.role, e.tool, e.text, e.structured = RoleTool, block.Name, compactJSON(block.Arguments), true
+				e.role, e.tool, e.text, e.structured = RoleTool, block.Name, eventText{value: block.Arguments}, true
 				if !visit(e) {
 					return false
 				}
 			}
 		}
 	case "toolResult":
-		parts := make([]string, 0, len(message.Content))
+		parts := make([]recordedString, 0, len(message.Content))
 		for _, block := range message.Content {
-			if block.Text != "" {
+			if !block.Text.empty() {
 				parts = append(parts, block.Text)
 			} else if block.Type != "text" {
 				base.textless = appendDistinctType(base.textless, block.Type)
 			}
 		}
-		base.role, base.tool, base.text = RoleTool, message.ToolName, strings.Join(parts, "\n")
+		base.role, base.tool, base.text = RoleTool, message.ToolName, textOf(parts...)
 		base.callID, base.kind, base.origin = message.ToolCallID, KindToolResult, EventOrigin{Kind: EventOriginTool}
 		base.failed = message.IsError != nil && *message.IsError
 		return visit(base)

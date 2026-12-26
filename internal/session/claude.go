@@ -173,7 +173,7 @@ type claudeContentItem struct {
 	Input     json.RawMessage         `json:"input"`
 	IsError   *bool                   `json:"is_error"`
 	Name      string                  `json:"name"`
-	Text      string                  `json:"text"`
+	Text      recordedString          `json:"text"`
 	ToolUseID string                  `json:"tool_use_id"`
 	Type      string                  `json:"type"`
 }
@@ -184,8 +184,8 @@ type claudeContentItem struct {
 // blocks commandTextBlocks attributes to them.
 func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, commandTextBlocks, sandboxed json.RawMessage, base event, calls claudeCalls, visit func(event) bool) bool {
 	base.kind = KindMessage
-	if !isMeta && content.text != "" {
-		base.role, base.text = RoleUser, content.text
+	if !isMeta && !content.text.empty() {
+		base.role, base.text = RoleUser, textOf(content.text)
 		return visit(base)
 	}
 	items := content.blocks
@@ -209,9 +209,9 @@ func claudeUserEvents(content textOrBlocks[claudeContentItem], isMeta bool, comm
 		switch item.Type {
 		case "text":
 			userTexts--
-			if userTexts >= 0 && item.Text != "" {
+			if userTexts >= 0 && !item.Text.empty() {
 				e := base
-				e.role, e.text = RoleUser, item.Text
+				e.role, e.text = RoleUser, textOf(item.Text)
 				if !visit(e) {
 					return false
 				}
@@ -259,9 +259,9 @@ func claudeAssistantEvents(items []claudeContentItem, base event, calls claudeCa
 	for _, item := range items {
 		switch item.Type {
 		case "text":
-			if item.Text != "" {
+			if !item.Text.empty() {
 				e := base
-				e.role, e.text = RoleAssistant, item.Text
+				e.role, e.text = RoleAssistant, textOf(item.Text)
 				if !visit(e) {
 					return false
 				}
@@ -275,7 +275,7 @@ func claudeAssistantEvents(items []claudeContentItem, base event, calls claudeCa
 				calls[item.ID] = claudeCall{name: item.Name, sandbox: e.sandbox}
 			}
 			e.callID, e.kind = item.ID, KindToolCall
-			e.role, e.tool, e.text, e.structured = RoleTool, item.Name, compactJSON(item.Input), true
+			e.role, e.tool, e.text, e.structured = RoleTool, item.Name, eventText{value: item.Input}, true
 			if !visit(e) {
 				return false
 			}

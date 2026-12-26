@@ -267,43 +267,41 @@ func (m *messageField[T]) decodeValue(d *recordDecoder, i int) (int, error) {
 
 type textOrBlocks[T any] struct {
 	occurrences int
-	text        string
+	text        recordedString
 	blocks      []T
 }
 
 func (c *textOrBlocks[T]) decodeValue(d *recordDecoder, i int) (int, error) {
 	*c = textOrBlocks[T]{occurrences: c.occurrences + 1}
 	if d.peek(i) == '"' {
-		var err error
-		c.text, i, err = d.text(i)
-		return i, err
+		return c.text.decodeValue(d, i)
 	}
 	return decodeNested(d, i, '[', &c.blocks)
 }
 
 type textBlock struct {
-	Text *string `json:"text"`
-	Type string  `json:"type"`
+	Text *recordedString `json:"text"`
+	Type string          `json:"type"`
 }
 
 // flattenText extracts human-readable text from content that is either a
 // JSON string or an array of content blocks carrying "text" fields. It also
 // returns the distinct types of the blocks that carry no text field.
-func flattenText(content textOrBlocks[textBlock]) (string, []string) {
+func flattenText(content textOrBlocks[textBlock]) (eventText, []string) {
 	if len(content.blocks) == 0 {
-		return content.text, nil
+		return textOf(content.text), nil
 	}
-	parts := make([]string, 0, len(content.blocks))
+	parts := make([]recordedString, 0, len(content.blocks))
 	var textless []string
 	for _, block := range content.blocks {
 		switch {
 		case block.Text == nil:
 			textless = appendDistinctType(textless, block.Type)
-		case *block.Text != "":
+		case !block.Text.empty():
 			parts = append(parts, *block.Text)
 		}
 	}
-	return strings.Join(parts, "\n"), textless
+	return textOf(parts...), textless
 }
 
 func appendDistinctType(types []string, name string) []string {

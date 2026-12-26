@@ -97,8 +97,9 @@ func joinRoles(roles []Role) string {
 
 // event is one interpreted transcript record component. structured marks a
 // tool call whose text its grammar records as JSON arguments rather than as
-// plain text such as a script. textless names the types of a tool result's
-// recorded content blocks that text does not carry.
+// plain text such as a script. text is valid only during the visit that
+// receives the event. textless names the types of a tool result's recorded
+// content blocks that text does not carry.
 type event struct {
 	callID       string
 	failed       bool
@@ -110,7 +111,7 @@ type event struct {
 	sandbox      *Sandbox
 	structured   bool
 	subagent     bool
-	text         string
+	text         eventText
 	textless     []string
 	timestamp    time.Time
 	tool         string
@@ -374,7 +375,8 @@ type SearchQuery struct {
 	ScriptCalls         bool
 	Tool                string
 
-	needle *needle
+	needle         *needle
+	recordedNeedle *needle
 }
 
 // dateTimeForm is the date-time syntax ParseSince accepts, which is stricter
@@ -567,6 +569,7 @@ func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) 
 	report := SearchReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), Sources: sources}
 	if query.Pattern != nil {
 		query.needle = newNeedle(query.Pattern)
+		query.recordedNeedle = newRecordedNeedle(query.Pattern)
 	}
 
 	results := parallelMap(ctx, sessions, func(entry located) scanResult {
@@ -650,7 +653,7 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 		if len(pending) > 0 {
 			pending.observe(e, result.hits, query.Sandbox)
 		}
-		hit, ok := matchEvent(e, query)
+		hit, text, ok := matchEvent(e, query)
 		if !ok {
 			return true
 		}
@@ -660,7 +663,7 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 		}
 		hit.position = position
 		if capture != nil && !undated && pending.mayMatch(&hit, query, entry.session.Harness, len(result.hits)) {
-			hit.setText(e.text, capture.MaxBytes)
+			hit.setText(text, capture.MaxBytes)
 		}
 		result.hits = append(result.hits, hit)
 		return true
@@ -725,29 +728,35 @@ func (q SearchQuery) matchesEscalation(s *Sandbox) bool {
 	return !q.EscalationRequested || (s != nil && s.EscalationRequested != nil && *s.EscalationRequested)
 }
 
-func matchEvent(e event, query SearchQuery) (Hit, bool) {
+// matchEvent also returns the event's whole text. It decodes that text only
+// when the pattern may match it.
+func matchEvent(e event, query SearchQuery) (Hit, string, bool) {
 	if query.Sandbox != "" || query.EscalationRequested {
 		if e.sandbox == nil || (!query.ErrorsOnly && e.kind != KindToolCall) {
-			return Hit{}, false
+			return Hit{}, "", false
 		}
 	}
 	if !selectsRole(query.Roles, e.role) {
-		return Hit{}, false
+		return Hit{}, "", false
 	}
 	if query.Tool != "" && !strings.EqualFold(e.tool, query.Tool) {
-		return Hit{}, false
+		return Hit{}, "", false
 	}
 	if query.ErrorsOnly && !e.failed {
-		return Hit{}, false
+		return Hit{}, "", false
 	}
-	text, loc, ok := query.matchText(e)
+	if query.recordedNeedle.rulesOut(e) {
+		return Hit{}, "", false
+	}
+	text := e.text.String()
+	matched, loc, ok := query.matchText(text, e.structured)
 	if !ok {
-		return Hit{}, false
+		return Hit{}, "", false
 	}
 	return Hit{
 		CallID:       e.callID,
 		Error:        e.failed,
-		Excerpt:      excerpt(text, loc),
+		Excerpt:      excerpt(matched, loc),
 		Kind:         e.kind,
 		Line:         e.line,
 		Origin:       e.origin,
@@ -756,25 +765,25 @@ func matchEvent(e event, query SearchQuery) (Hit, bool) {
 		Sandbox:      e.sandbox,
 		Timestamp:    e.timestamp,
 		Tool:         e.tool,
-	}, true
+	}, text, true
 }
 
-// matchText applies the pattern and argument filters to an event. It returns
-// the text to excerpt and the pattern's location in it.
-func (q SearchQuery) matchText(e event) (string, []int, bool) {
+// matchText applies the pattern and argument filters to an event's text. It
+// returns the text to excerpt and the pattern's location in it.
+func (q SearchQuery) matchText(text string, structured bool) (string, []int, bool) {
 	if q.Pattern == nil && len(q.Args) == 0 {
-		return e.text, nil, true
+		return text, nil, true
 	}
-	if e.structured {
-		if m, ok := q.matchInput(e.text); ok {
+	if structured {
+		if m, ok := q.matchInput(text); ok {
 			return m.text, m.loc, m.matched()
 		}
 	}
 	if len(q.Args) != 0 {
 		return "", nil, false
 	}
-	loc := q.needle.findStringIndex(q.Pattern, e.text)
-	return e.text, loc, loc != nil
+	loc := q.needle.findStringIndex(q.Pattern, text)
+	return text, loc, loc != nil
 }
 
 // collect discovers, describes, filters, and orders the sessions in scope and

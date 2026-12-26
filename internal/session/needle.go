@@ -19,25 +19,59 @@ type needle struct {
 // newNeedle returns nil for a pattern that requires no literal and for one that
 // Go already searches as fast: a plain string or a match at the text's start.
 func newNeedle(pattern *regexp.Regexp) *needle {
-	const maxInstructions = 4096
 	if _, complete := pattern.LiteralPrefix(); complete {
 		return nil
 	}
+	tree, program := compilePattern(pattern)
+	if program == nil || program.StartCond()&syntax.EmptyBeginText != 0 {
+		return nil
+	}
+	return requiredBy(tree, spelledPlainly).needle()
+}
+
+// hidingEscape begins the escapes that may hide a literal, since JSON may spell
+// any character as \uXXXX and a slash as \/. An escape in nested JSON still
+// shows both of its characters, unless one of them is hidden the same way.
+var hidingEscape = literal{{`\`}, {"u", "/"}}
+
+// newRecordedNeedle returns a needle for JSON strings that are still spelled as
+// recorded, which may nest JSON in a string. The offset it finds means nothing;
+// only the lack of one does.
+func newRecordedNeedle(pattern *regexp.Regexp) *needle {
+	tree, program := compilePattern(pattern)
+	if program == nil {
+		return nil
+	}
+	n := requiredBy(tree, spelledInJSON).needle()
+	if n == nil {
+		return nil
+	}
+	n.leading = false
+	n.targets = append(n.targets, newTarget(hidingEscape))
+	return n
+}
+
+// compilePattern returns no program for a pattern too large to analyze.
+func compilePattern(pattern *regexp.Regexp) (*syntax.Regexp, *syntax.Prog) {
+	const maxInstructions = 4096
 	tree, err := syntax.Parse(pattern.String(), syntax.Perl)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	tree = tree.Simplify()
 	program, err := syntax.Compile(tree)
-	if err != nil || len(program.Inst) > maxInstructions || program.StartCond()&syntax.EmptyBeginText != 0 {
+	if err != nil || len(program.Inst) > maxInstructions {
+		return nil, nil
+	}
+	return tree, program
+}
+
+func (r requirement) needle() *needle {
+	if r.literals == nil {
 		return nil
 	}
-	required := requiredBy(tree)
-	if required.literals == nil {
-		return nil
-	}
-	n := &needle{leading: required.leading}
-	for _, l := range required.literals {
+	n := &needle{leading: r.leading}
+	for _, l := range r.literals {
 		n.targets = append(n.targets, newTarget(l))
 	}
 	return n

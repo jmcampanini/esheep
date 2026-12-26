@@ -61,7 +61,7 @@ func recognizeConvention(a adapter, s *Session) error {
 			return true
 		}
 		line = e.line
-		blocks = append(blocks, e.text)
+		blocks = append(blocks, e.text.String())
 		return true
 	})
 	if err != nil {

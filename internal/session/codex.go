@@ -277,16 +277,16 @@ func (d *codexDecoder) decode(envelope codexEnvelope, base event, visit func(eve
 }
 
 type codexResponseItem struct {
-	TurnID    string `json:"turn_id"`
-	Arguments string `json:"arguments"`
-	CallID    string `json:"call_id"`
+	TurnID    string         `json:"turn_id"`
+	Arguments recordedString `json:"arguments"`
+	CallID    string         `json:"call_id"`
 	Content   []struct {
-		Text string `json:"text"`
+		Text recordedString `json:"text"`
 	} `json:"content"`
 	Metadata struct {
 		ContentItemKinds []string `json:"content_item_kinds"`
 	} `json:"internal_chat_message_metadata_passthrough"`
-	Input  string                  `json:"input"`
+	Input  recordedString          `json:"input"`
 	Name   string                  `json:"name"`
 	Output textOrBlocks[textBlock] `json:"output"`
 	Role   string                  `json:"role"`
@@ -303,39 +303,40 @@ func (d *codexDecoder) codexResponseEvents(raw json.RawMessage, base event, visi
 	}
 	switch payload.Type {
 	case "message":
-		parts := make([]string, 0, len(payload.Content))
+		parts := make([]recordedString, 0, len(payload.Content))
 		for index, item := range payload.Content {
 			if payload.Role == "user" && (index >= len(payload.Metadata.ContentItemKinds) || payload.Metadata.ContentItemKinds[index] != "user.text") {
 				continue
 			}
-			if item.Text != "" {
+			if !item.Text.empty() {
 				parts = append(parts, item.Text)
 			}
 		}
-		text := strings.Join(parts, "\n")
 		switch payload.Role {
 		case "user":
 			provenance := len(payload.Metadata.ContentItemKinds) > 0
-			if text != "" {
-				base.role, base.text = RoleUser, text
+			if len(parts) != 0 {
+				base.role, base.text = RoleUser, textOf(parts...)
 				return provenance, visit(base)
 			}
 			return provenance, true
 		case "assistant":
-			if text != "" {
+			if len(parts) != 0 {
 				base.origin = EventOrigin{Kind: EventOriginAgent}
-				base.role, base.text = RoleAssistant, text
+				base.role, base.text = RoleAssistant, textOf(parts...)
 				return false, visit(base)
 			}
 		}
 	case "function_call", "custom_tool_call":
 		base.callID, base.kind, base.origin = payload.CallID, KindToolCall, EventOrigin{Kind: EventOriginAgent}
 		base.role, base.tool = RoleTool, payload.Name
-		base.text, base.structured = payload.Arguments, payload.Type == "function_call"
-		if base.text == "" {
-			base.text, base.structured = payload.Input, false
+		input := payload.Arguments
+		base.structured = payload.Type == "function_call"
+		if input.empty() {
+			input, base.structured = payload.Input, false
 		}
-		base.sandbox = codexSandbox(payload.Name, base.text, d.turnPolicy(payload.TurnID))
+		base.text = textOf(input)
+		base.sandbox = codexSandbox(payload.Name, input, d.turnPolicy(payload.TurnID))
 		if payload.CallID != "" {
 			d.calls[payload.CallID] = codexCall{name: payload.Name, sandbox: base.sandbox}
 		}
@@ -358,7 +359,7 @@ type codexEvent struct {
 		Tool string `json:"tool"`
 	} `json:"invocation"`
 	Item        codexItem       `json:"item"`
-	Message     string          `json:"message"`
+	Message     recordedString  `json:"message"`
 	Result      json.RawMessage `json:"result"`
 	StartedAtMS int64           `json:"started_at_ms"`
 	Type        string          `json:"type"`
@@ -376,8 +377,8 @@ func (d *codexDecoder) codexEventMessage(raw json.RawMessage, base event, visit 
 	case "task_started":
 		d.policy = d.policies[payload.TurnID]
 	case "user_message":
-		if !d.provenanceUserMessages && payload.Message != "" {
-			base.role, base.text = RoleUser, payload.Message
+		if !d.provenanceUserMessages && !payload.Message.empty() {
+			base.role, base.text = RoleUser, textOf(payload.Message)
 			return visit(base)
 		}
 	case "item_completed":
@@ -390,7 +391,7 @@ func (d *codexDecoder) codexEventMessage(raw json.RawMessage, base event, visit 
 		if json.Unmarshal(payload.Result, &result) != nil {
 			return true
 		}
-		base.role, base.tool, base.text = RoleTool, payload.Invocation.Tool, compactJSON(payload.Result)
+		base.role, base.tool, base.text = RoleTool, payload.Invocation.Tool, eventText{value: payload.Result}
 		base.callID, base.kind, base.origin = payload.CallID, KindToolResult, EventOrigin{Kind: EventOriginTool}
 		base.failed = result["Err"] != nil
 		return visit(base)
@@ -400,11 +401,11 @@ func (d *codexDecoder) codexEventMessage(raw json.RawMessage, base event, visit 
 
 // codexItem is the completed command or MCP call of an item_completed record.
 type codexItem struct {
-	AggregatedOutput string          `json:"aggregated_output"`
+	AggregatedOutput recordedString  `json:"aggregated_output"`
 	Arguments        json.RawMessage `json:"arguments"`
 	Command          json.RawMessage `json:"command"`
 	Error            *struct {
-		Message string `json:"message"`
+		Message recordedString `json:"message"`
 	} `json:"error"`
 	ID     string `json:"id"`
 	Result struct {
@@ -429,12 +430,12 @@ func codexItemEvents(item codexItem, startedAtMS, completedAtMS int64, scriptCal
 	call, result := base, base
 	switch item.Type {
 	case "CommandExecution":
-		call.text, result.text = compactJSON(item.Command), item.AggregatedOutput
+		call.text, result.text = eventText{value: item.Command}, textOf(item.AggregatedOutput)
 	case "McpToolCall":
-		call.text = compactJSON(item.Arguments)
+		call.text = eventText{value: item.Arguments}
 		result.text, result.textless = flattenText(item.Result.Content)
 		if item.Error != nil {
-			result.text = item.Error.Message
+			result.text = textOf(item.Error.Message)
 		}
 	default:
 		return true

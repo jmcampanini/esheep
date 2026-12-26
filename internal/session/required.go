@@ -26,10 +26,22 @@ type requirement struct {
 	literals []literal
 }
 
+// spelledPlainly excludes the replacement character because Go reads every
+// byte of invalid UTF-8 as one.
+func spelledPlainly(r rune) bool {
+	return r != utf8.RuneError && utf8.ValidRune(r)
+}
+
+// spelledInJSON also excludes the characters that a JSON string must escape.
+func spelledInJSON(r rune) bool {
+	return spelledPlainly(r) && r >= ' ' && r != '"' && r != '\\'
+}
+
 // requiredBy returns the cheapest requirement found, without literals when
-// there is none.
-func requiredBy(tree *syntax.Regexp) requirement {
-	e := newExtraction()
+// there is none. fixed reports whether a rune has a fixed spelling in the text
+// to search.
+func requiredBy(tree *syntax.Regexp, fixed func(rune) bool) requirement {
+	e := newExtraction(fixed)
 	e.visit(tree)
 	e.gap()
 	return e.best
@@ -39,12 +51,13 @@ func requiredBy(tree *syntax.Regexp) requirement {
 // of the stretch since the last gap, a place that may hold other text.
 type extraction struct {
 	best   requirement
+	fixed  func(rune) bool
 	gapped bool
 	run    []literal
 }
 
-func newExtraction() *extraction {
-	return &extraction{run: []literal{nil}}
+func newExtraction(fixed func(rune) bool) *extraction {
+	return &extraction{fixed: fixed, run: []literal{nil}}
 }
 
 func (e *extraction) visit(re *syntax.Regexp) {
@@ -77,7 +90,7 @@ func (e *extraction) visitBranches(branches []*syntax.Regexp) {
 	exact, covered := true, true
 	leading := !e.gapped && len(e.run) == 1 && len(e.run[0]) == 0
 	for _, branch := range branches {
-		part := newExtraction()
+		part := newExtraction(e.fixed)
 		part.visit(branch)
 		exact = exact && !part.gapped
 		spellings = append(spellings, part.run...)
@@ -96,11 +109,9 @@ func (e *extraction) visitBranches(branches []*syntax.Regexp) {
 	e.gap()
 }
 
-// extendRunes ends the run at a rune without a fixed spelling: Go reads every
-// byte of invalid UTF-8 as U+FFFD.
+// extendRunes ends the run at a rune without a fixed spelling.
 func (e *extraction) extendRunes(runes []rune) {
-	unfixed := func(r rune) bool { return r == utf8.RuneError || !utf8.ValidRune(r) }
-	if len(runes) == 0 || slices.ContainsFunc(runes, unfixed) {
+	if len(runes) == 0 || slices.ContainsFunc(runes, func(r rune) bool { return !e.fixed(r) }) {
 		e.gap()
 		return
 	}
