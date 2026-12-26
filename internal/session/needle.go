@@ -102,11 +102,11 @@ func (n *needle) start(text []byte) int {
 // the whole text when no required literal begins before offset. Assertions
 // before the literal look back one character. No match can start there because
 // the literal does not.
-func (n *needle) lookBack[T string | []byte](text T, offset int) int {
+func (n *needle) lookBack(text []byte, offset int) int {
 	if n == nil || !n.leading {
 		return 0
 	}
-	_, width := utf8.DecodeLastRuneInString(string(text[max(0, offset-utf8.UTFMax):offset]))
+	_, width := utf8.DecodeLastRune(text[max(0, offset-utf8.UTFMax):offset])
 	return offset - width
 }
 
