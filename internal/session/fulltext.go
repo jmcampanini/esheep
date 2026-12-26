@@ -129,7 +129,7 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 			if byPosition[line] == nil {
 				return true
 			}
-			again, text, matched := matchRawLine(line, data, query.Pattern)
+			again, text, matched := matchRawLine(line, data, query)
 			return replace(line, again, matched, text)
 		})
 	} else {
