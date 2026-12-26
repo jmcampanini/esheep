@@ -44,6 +44,8 @@ func TestPatternsRequireLiterals(t *testing.T) {
 		{`Permission denied`, "leading Permission denied"},
 		{`(?i)go build`, "leading ~g~o ~b~u~i~l~d"},
 		{`(?i)in.*zebra`, "~z~e~b~r~a"},
+		{`(?i)error.*timeout`, "~t~i~m~e~o~u~t"},
+		{`(?i)timeout.*error`, "leading ~t~i~m~e~o~u~t"},
 		{`(?i)[a-z]+ zebra`, " ~z~e~b~r~a"},
 		{`(?i)\bzebra\b`, "leading ~z~e~b~r~a"},
 		{`(?i)(?m)^zebra$`, "leading ~z~e~b~r~a"},
@@ -65,7 +67,7 @@ func TestPatternsRequireLiterals(t *testing.T) {
 		{`v[12]\.zip`, "leading v[12].zip"},
 		{`v[a-z]zip`, "zip"},
 		{`(?i)\x{212a}ey`, "leading ~k~e~y"},
-		{`zebra\x{fffd}quaggas`, "leading zebra"},
+		{`quaggas\x{fffd}zebra`, "leading quaggas"},
 		{`.zebra\x{fffd}quaggas`, "quaggas"},
 		{strings.Repeat("ab", 16) + "zebra", "leading " + strings.Repeat("ab", 16)},
 	} {

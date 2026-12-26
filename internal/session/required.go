@@ -149,21 +149,22 @@ func (e *extraction) considerRun() {
 }
 
 // consider keeps the requirement if it is the cheapest so far. The cost counts
-// passes over the text: one per literal, what the regexp costs when a literal
-// turns up, and one more when the regexp cannot start at the literal.
+// passes over the text: one per literal, and what the regexp costs when a
+// literal turns up, which is twice as much when it cannot start at the literal.
 func (e *extraction) consider(r requirement) {
 	const foundCost = 1e7
 	if len(r.literals) > maxLiterals {
 		return
 	}
+	found := foundCost
 	if !r.leading {
-		r.cost = 1
+		found *= 2
 	}
 	for _, l := range r.literals {
 		if len(l) == 0 {
 			return
 		}
-		r.cost += 1 + foundCost*l.frequency()
+		r.cost += 1 + found*l.frequency()
 	}
 	if e.best.literals == nil || r.cost < e.best.cost {
 		e.best = r
