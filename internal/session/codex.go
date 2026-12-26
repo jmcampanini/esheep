@@ -115,6 +115,17 @@ func (a codexAdapter) discover(root string, _ bool) ([]transcript, []Diagnostic)
 	return transcripts, append(diagnostics, a.titles.load()...)
 }
 
+type codexWorkspace struct {
+	WorkspaceRoots []string `json:"workspace_roots"`
+}
+
+type codexSessionMeta struct {
+	codexOriginMetadata
+	Cwd       string `json:"cwd"`
+	ID        string `json:"id"`
+	Timestamp string `json:"timestamp"`
+}
+
 func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 	entry := Session{
 		Harness:    HarnessCodex,
@@ -139,9 +150,7 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 		}
 		if line > 1 {
 			if envelope.Type == codexTurnContext {
-				var context struct {
-					WorkspaceRoots []string `json:"workspace_roots"`
-				}
+				var context codexWorkspace
 				if decodeRecord(envelope.Payload, &context) == nil {
 					entry.Projects = projectPaths(append(entry.Projects, context.WorkspaceRoots...)...)
 				}
@@ -155,12 +164,7 @@ func (a codexAdapter) meta(t transcript, ids idFilter) describedSession {
 			return ids.matches(entry.ID)
 		}
 		entry.StartedAt = parseTimestamp(envelope.Timestamp)
-		var payload struct {
-			codexOriginMetadata
-			Cwd       string `json:"cwd"`
-			ID        string `json:"id"`
-			Timestamp string `json:"timestamp"`
-		}
+		var payload codexSessionMeta
 		if decodeRecord(envelope.Payload, &payload) != nil {
 			return ids.matches(entry.ID)
 		}
@@ -272,26 +276,28 @@ func (d *codexDecoder) decode(envelope codexEnvelope, base event, visit func(eve
 	return true
 }
 
+type codexResponseItem struct {
+	TurnID    string `json:"turn_id"`
+	Arguments string `json:"arguments"`
+	CallID    string `json:"call_id"`
+	Content   []struct {
+		Text string `json:"text"`
+	} `json:"content"`
+	Metadata struct {
+		ContentItemKinds []string `json:"content_item_kinds"`
+	} `json:"internal_chat_message_metadata_passthrough"`
+	Input  string                  `json:"input"`
+	Name   string                  `json:"name"`
+	Output textOrBlocks[textBlock] `json:"output"`
+	Role   string                  `json:"role"`
+	Type   string                  `json:"type"`
+}
+
 // codexResponseEvents emits messages and tool calls from the response_item
 // stream and reports whether it found provenance-tagged user content and
 // whether scanning should continue.
 func (d *codexDecoder) codexResponseEvents(raw json.RawMessage, base event, visit func(event) bool) (bool, bool) {
-	var payload struct {
-		TurnID    string `json:"turn_id"`
-		Arguments string `json:"arguments"`
-		CallID    string `json:"call_id"`
-		Content   []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-		Metadata struct {
-			ContentItemKinds []string `json:"content_item_kinds"`
-		} `json:"internal_chat_message_metadata_passthrough"`
-		Input  string                  `json:"input"`
-		Name   string                  `json:"name"`
-		Output textOrBlocks[textBlock] `json:"output"`
-		Role   string                  `json:"role"`
-		Type   string                  `json:"type"`
-	}
+	var payload codexResponseItem
 	if decodeRecord(raw, &payload) != nil {
 		return false, true
 	}
@@ -344,23 +350,25 @@ func (d *codexDecoder) codexResponseEvents(raw json.RawMessage, base event, visi
 	return false, true
 }
 
+type codexEvent struct {
+	CallID        string `json:"call_id"`
+	TurnID        string `json:"turn_id"`
+	CompletedAtMS int64  `json:"completed_at_ms"`
+	Invocation    struct {
+		Tool string `json:"tool"`
+	} `json:"invocation"`
+	Item        codexItem       `json:"item"`
+	Message     string          `json:"message"`
+	Result      json.RawMessage `json:"result"`
+	StartedAtMS int64           `json:"started_at_ms"`
+	Type        string          `json:"type"`
+}
+
 // codexEventMessage emits legacy user messages, the commands and MCP calls
 // of item_completed records, and mcp_tool_call_end results with their Ok/Err
 // union.
 func (d *codexDecoder) codexEventMessage(raw json.RawMessage, base event, visit func(event) bool) bool {
-	var payload struct {
-		CallID        string `json:"call_id"`
-		TurnID        string `json:"turn_id"`
-		CompletedAtMS int64  `json:"completed_at_ms"`
-		Invocation    struct {
-			Tool string `json:"tool"`
-		} `json:"invocation"`
-		Item        codexItem       `json:"item"`
-		Message     string          `json:"message"`
-		Result      json.RawMessage `json:"result"`
-		StartedAtMS int64           `json:"started_at_ms"`
-		Type        string          `json:"type"`
-	}
+	var payload codexEvent
 	if decodeRecord(raw, &payload) != nil {
 		return true
 	}
