@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"review","timestamp":"2026-08-20T10:03:00Z","cwd":"/demo"}
+{"type":"message","id":"a","parentId":null,"timestamp":"2026-08-20T10:03:00Z","message":{"role":"user","content":[{"type":"text","text":"Which tests failed?"}]}}
+{"type":"message","id":"b","parentId":"a","timestamp":"2026-08-20T10:03:01Z","message":{"role":"assistant","content":[{"type":"text","text":"The search tests failed."}]}}
+{"type":"message","id":"c","parentId":"b","timestamp":"2026-08-20T10:03:02Z","message":{"role":"user","content":[{"type":"text","text":"Run them again."}]}}

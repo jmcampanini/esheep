@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -10,7 +11,12 @@ import (
 
 func TestReadPartialAndSharedIDWorkflow(t *testing.T) {
 	home := filepath.Join(workDir, "read-partial", "home")
-	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"), "ESHEEP_CLAUDE_COWORK_SESSIONS_PATH": "~/cowork"}
+	for _, root := range []string{"cowork", ".pi/agent/sessions", ".codex/sessions", ".codex/archived_sessions"} {
+		if err := os.MkdirAll(filepath.Join(home, root), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	projects := filepath.Join(home, ".claude", "projects")
 	first := filepath.Join(projects, "a", "shared.jsonl")
 	second := filepath.Join(projects, "b", "shared.jsonl")
@@ -29,11 +35,17 @@ func TestReadPartialAndSharedIDWorkflow(t *testing.T) {
 		}
 	}
 
-	fails(read("--json"), `esheep: ID "shared" names 2 transcripts, so read cannot choose one; pass --path with one of these: `+first+", "+second+"\n")
+	ambiguous := read("--json")
+	fails(ambiguous, "--path")
+	assertSnapshot(t, "ambiguous-id", home, ambiguous.stderr)
 	fails(read("--path", outside), "is not a discovered transcript with ID \"shared\"; pass one of these: "+first+", "+second+"\n")
 	fails(read("--path", ""), "esheep: --path must not be empty\n")
 	fails(read("--path", first, "--line", "2,9", "--json"), "no event to return on line 2 (not a decoded event;")
-	if result := read("--path", second); result.exitCode != 0 || !strings.Contains(result.stdout, "    from b\n") || strings.Contains(result.stdout, "PARTIAL") {
+	found := sessionsJSON(t, env, "search", "from b", "--id", "shared")
+	if len(found.Sessions) != 1 || found.Sessions[0].Path != second {
+		t.Fatalf("search did not disambiguate shared: %+v", found)
+	}
+	if result := read("--path", found.Sessions[0].Path); result.exitCode != 0 || !strings.Contains(result.stdout, "    from b\n") || strings.Contains(result.stdout, "PARTIAL") {
 		t.Errorf("read --path = %#v, want the second transcript's whole session", result)
 	}
 
