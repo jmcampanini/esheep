@@ -78,10 +78,10 @@ func claudeSandbox(input json.RawMessage) *Sandbox {
 	return s
 }
 
-func codexSandbox(name, input, policy string) *Sandbox {
+func codexSandbox(name string, input recordedString, policy string) *Sandbox {
 	switch name {
 	case "exec":
-		return scriptSandbox(input, policy)
+		return scriptSandbox(input.String(), policy)
 	case "exec_command", "shell", "shell_command":
 		s := &Sandbox{Policy: policy, Execution: SandboxUnknown}
 		var args struct {
@@ -90,7 +90,7 @@ func codexSandbox(name, input, policy string) *Sandbox {
 			Command     json.RawMessage `json:"command"`
 			Cmd         string          `json:"cmd"`
 		}
-		if json.Unmarshal([]byte(input), &args) == nil && (args.Command != nil || args.Cmd != "") {
+		if json.Unmarshal([]byte(input.String()), &args) == nil && (args.Command != nil || args.Cmd != "") {
 			switch string(args.Permissions) {
 			case `"require_escalated"`:
 				s.EscalationRequested = new(true)

@@ -18,25 +18,56 @@ type needle struct {
 // newNeedle returns nil for a pattern that requires no literal and for one that
 // Go already searches as fast: a plain string or a match at the text's start.
 func newNeedle(pattern *regexp.Regexp) *needle {
-	const maxInstructions = 4096
 	if _, complete := pattern.LiteralPrefix(); complete {
 		return nil
 	}
-	tree, err := syntax.Parse(pattern.String(), syntax.Perl)
-	if err != nil {
+	tree, program := compilePattern(pattern)
+	if program == nil || program.StartCond()&syntax.EmptyBeginText != 0 {
 		return nil
 	}
-	tree = tree.Simplify()
-	program, err := syntax.Compile(tree)
-	if err != nil || len(program.Inst) > maxInstructions || program.StartCond()&syntax.EmptyBeginText != 0 {
+	return requiredBy(tree, spelledPlainly).needle()
+}
+
+// newRecordedNeedle returns a needle for JSON strings that are still spelled as
+// recorded, which may nest JSON in a string. The offset it finds means nothing;
+// only the lack of one does.
+func newRecordedNeedle(pattern *regexp.Regexp) *needle {
+	tree, program := compilePattern(pattern)
+	if program == nil {
 		return nil
 	}
-	required := requiredBy(tree)
+	required := requiredBy(tree, spelledInJSON)
 	if required.literals == nil {
 		return nil
 	}
-	n := &needle{leading: required.leading}
-	for _, l := range required.literals {
+	// JSON may spell any character as \uXXXX and a slash as \/, so text with
+	// either escape may hide a literal. An escape in nested JSON still shows
+	// both of its characters, unless one of them is hidden the same way.
+	hiding := literal{{`\`}, {"u", "/"}}
+	return requirement{literals: append(required.literals, hiding)}.needle()
+}
+
+// compilePattern returns no program for a pattern too large to analyze.
+func compilePattern(pattern *regexp.Regexp) (*syntax.Regexp, *syntax.Prog) {
+	const maxInstructions = 4096
+	tree, err := syntax.Parse(pattern.String(), syntax.Perl)
+	if err != nil {
+		return nil, nil
+	}
+	tree = tree.Simplify()
+	program, err := syntax.Compile(tree)
+	if err != nil || len(program.Inst) > maxInstructions {
+		return nil, nil
+	}
+	return tree, program
+}
+
+func (r requirement) needle() *needle {
+	if r.literals == nil {
+		return nil
+	}
+	n := &needle{leading: r.leading}
+	for _, l := range r.literals {
 		n.targets = append(n.targets, newTarget(l))
 	}
 	return n

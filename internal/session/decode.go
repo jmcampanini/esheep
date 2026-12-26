@@ -23,10 +23,10 @@ var (
 // decodeRecord decodes one JSON value into the struct dst points to. It agrees
 // with encoding/json/v2 under v1 options on which records fail and on every
 // decoded value, so it matches field names case-insensitively, merges repeated
-// members, and replaces invalid UTF-8. Two things differ. json.RawMessage
-// fields alias data, so they are valid only as long as data is, and errors
-// carry no position. On error the caller must discard the partially decoded
-// value.
+// members, and replaces invalid UTF-8. Two things differ. json.RawMessage and
+// recordedString fields alias data, so they are valid only as long as data is,
+// and errors carry no position. On error the caller must discard the partially
+// decoded value.
 func decodeRecord(data []byte, dst any) error {
 	d := recordDecoders.Get().(*recordDecoder)
 	d.data, d.depth = data, 0

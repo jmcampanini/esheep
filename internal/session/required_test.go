@@ -12,7 +12,7 @@ func describeRequired(t *testing.T, pattern string) string {
 	if err != nil {
 		t.Fatalf("Parse(%q): %v", pattern, err)
 	}
-	required := requiredBy(tree.Simplify())
+	required := requiredBy(tree.Simplify(), spelledPlainly)
 	var literals []string
 	for _, l := range required.literals {
 		var b strings.Builder

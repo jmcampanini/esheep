@@ -24,6 +24,15 @@ func (m *messageField[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return decodeNestedReference(dec, '{', &m.value)
 }
 
+func (s *recordedString) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() != '"' {
+		return jsonv2.UnmarshalDecode(dec, new(string))
+	}
+	value, err := dec.ReadValue()
+	*s = recordedString(value.Clone())
+	return err
+}
+
 func (c *textOrBlocks[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	*c = textOrBlocks[T]{occurrences: c.occurrences + 1}
 	if dec.PeekKind() == '"' {
@@ -145,9 +154,6 @@ func TestDecodeRecordValues(t *testing.T) {
 	message := func(content textOrBlocks[claudeContentItem]) claudeEnvelope {
 		return claudeEnvelope{Message: messageField[claudeMessage]{value: claudeMessage{Content: content}}}
 	}
-	text := func(value string) claudeEnvelope {
-		return message(textOrBlocks[claudeContentItem]{occurrences: 1, text: value})
-	}
 	repeatedContent := func(items ...claudeContentItem) claudeRepeatedContent {
 		var record claudeRepeatedContent
 		record.Message.value.Content = items
@@ -168,9 +174,11 @@ func TestDecodeRecordValues(t *testing.T) {
 		{"null keeps an earlier scalar", `{"type":"user","type":null,"isMeta":true,"isMeta":null}`, claudeEnvelope{Type: "user", IsMeta: true}},
 		{"repeated objects merge", `{"item":{"id":"a","status":"failed"},"item":{"id":"b"},"item":null}`, codexEvent{Item: codexItem{ID: "b", Status: "failed"}}},
 		{"repeated messages replace", `{"message":{"content":"a"},"message":{}}`, claudeEnvelope{}},
-		{"repeated content counts", `{"message":{"content":[{"id":"a"}],"content":"b"}}`, message(textOrBlocks[claudeContentItem]{occurrences: 2, text: "b"})},
+		{"repeated content counts", `{"message":{"content":[{"id":"a"}],"content":"b"}}`, message(textOrBlocks[claudeContentItem]{occurrences: 2, text: recordedString(`"b"`)})},
+		{"null keeps an earlier text", `{"message":"a","message":null}`, codexEvent{Message: recordedString(`"a"`)}},
+		{"text keeps its spelling", "{\"input\":\"\\u0061\\/\xff\"}", codexResponseItem{Input: recordedString("\"\\u0061\\/\xff\"")}},
 		{"repeated arrays merge by position", `{"message":{"content":[{"id":"a","text":"a"},{"id":"b"}],"content":[{"id":"c"}]}}`,
-			repeatedContent(claudeContentItem{ID: "c", Text: "a"})},
+			repeatedContent(claudeContentItem{ID: "c", Text: recordedString(`"a"`)})},
 		{"elements dropped by a shorter repeat return", `{"message":{"content":[{"id":"a"},{"id":"b"}],"content":[{}],"content":[{},{}]}}`,
 			repeatedContent(claudeContentItem{ID: "a"}, claudeContentItem{ID: "b"})},
 		{"empty array clears", `{"workspace_roots":["a"],"workspace_roots":[]}`, codexWorkspace{WorkspaceRoots: []string{}}},
@@ -187,9 +195,9 @@ func TestDecodeRecordValues(t *testing.T) {
 		{"raw values keep their spelling", `{"payload": { "a" : [1.0, "\u0061"] } ,"type":"x"}`, codexEnvelope{Type: "x", Payload: json.RawMessage(`{ "a" : [1.0, "\u0061"] }`)}},
 		{"raw null", `{"payload":null}`, codexEnvelope{Payload: json.RawMessage(`null`)}},
 		{"integers", `{"started_at_ms":-0,"completed_at_ms":9223372036854775807}`, codexEvent{CompletedAtMS: 9223372036854775807}},
-		{"escapes", `{"message":{"content":"\"\\\/\b\f\n\r\t\u0000\u00e9\uFFFD plain text after \ud83d\ude80"}}`, text("\"\\/\b\f\n\r\t\x00é\ufffd plain text after 🚀")},
-		{"unpaired surrogates", `{"message":{"content":"\ud83d|\ude80|\ud83d\n|\ud83d\u0041|\ud83d\ud83d\ude80"}}`, text("\ufffd|\ufffd|\ufffd\n|\ufffdA|\ufffd🚀")},
-		{"invalid UTF-8", "{\"message\":{\"content\":\"a\xff\xe6\x97b \xc0\xaf\\n\xed\xa0\x80\"}}", text("a\ufffd\ufffd\ufffdb \ufffd\ufffd\n\ufffd\ufffd\ufffd")},
+		{"escapes", `{"type":"\"\\\/\b\f\n\r\t\u0000\u00e9\uFFFD plain text after \ud83d\ude80"}`, claudeEnvelope{Type: "\"\\/\b\f\n\r\t\x00é\ufffd plain text after 🚀"}},
+		{"unpaired surrogates", `{"type":"\ud83d|\ude80|\ud83d\n|\ud83d\u0041|\ud83d\ud83d\ude80"}`, claudeEnvelope{Type: "\ufffd|\ufffd|\ufffd\n|\ufffdA|\ufffd🚀"}},
+		{"invalid UTF-8", "{\"type\":\"a\xff\xe6\x97b \xc0\xaf\\n\xed\xa0\x80\"}", claudeEnvelope{Type: "a\ufffd\ufffd\ufffdb \ufffd\ufffd\n\ufffd\ufffd\ufffd"}},
 		{"invalid UTF-8 in a name", "{\"type\xff\":\"a\",\"type\":\"b\"}", claudeEnvelope{Type: "b"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -221,9 +229,10 @@ func TestDecodedTextOutlivesItsRecord(t *testing.T) {
 	if err := decodeRecord(data, &envelope); err != nil {
 		t.Fatal(err)
 	}
-	var events []event
+	type decoded struct{ text, tool string }
+	var events []decoded
 	envelope.events(data, event{}, make(claudeCalls), func(e event) bool {
-		events = append(events, e)
+		events = append(events, decoded{e.text.String(), e.tool})
 		return true
 	})
 	clear(data)
