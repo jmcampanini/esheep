@@ -222,7 +222,7 @@ func WriteSessionReadJSON(writer io.Writer, report session.ReadReport) error {
 }
 
 func writeSessionHeader(writer io.Writer, entry session.Session) error {
-	header := []string{string(entry.Harness), sessionTime(entry)}
+	header := []string{string(entry.Harness), "id=" + clean(entry.ID), sessionTime(entry)}
 	if len(entry.Projects) != 0 {
 		header = append(header, clean(strings.Join(entry.Projects, ", ")))
 	}

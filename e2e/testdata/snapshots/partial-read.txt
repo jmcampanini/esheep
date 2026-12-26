@@ -1,4 +1,4 @@
-claude  2026-08-20 10:00  /demo  active  origin=unknown
+claude  id=example  2026-08-20 10:00  /demo  active  origin=unknown
 $HOME/claude/demo/example.jsonl
 Showing 1 of 3 events.
 PARTIAL: 1 --line value selected no event:

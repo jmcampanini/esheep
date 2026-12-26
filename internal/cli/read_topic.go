@@ -12,14 +12,16 @@ caps, resuming, what an event holds, incomplete scans, and the report.
 Choosing the session
 
 --id is required. It is one exact, case-sensitive session ID, as 'sessions
-list' and 'sessions search' print it. It selects among every transcript,
-including subagent transcripts, whatever the archive state. An ID that names
-no session fails with exit 1; so does an ID that names several transcripts
-without --path, with their paths in the message. Either failure prints nothing
-on stdout, with --json too. When the scan was incomplete the failure says that
-the ID may exist, and when transcripts carry the ID but cannot be read or hold
-no saved conversation event, it names them. Cowork accepts its full scoped ID
-or its local_<id> component.
+list' and 'sessions search' print it; search text output puts it after id=.
+Take an ID with leading, trailing, or repeated spaces or with control
+characters from --json, because text output changes those. --id selects among
+every transcript, including subagent transcripts, whatever the archive state.
+An ID that names no session fails with exit 1; so does an ID that names
+several transcripts without --path, with their paths in the message. Either
+failure prints nothing on stdout, with --json too. When the scan was
+incomplete the failure says that the ID may exist, and when transcripts carry
+the ID but cannot be read or hold no saved conversation event, it names them.
+Cowork accepts its full scoped ID or its local_<id> component.
 
 --path selects one of several transcripts that carry the --id value. It must
 equal the "path" of one of them character for character, as 'sessions list'
@@ -177,12 +179,13 @@ once as the harness names it, for example image. Each event also contains
 
 Text report
 
-Text output prints the session and the count of events shown. A partial
-result then has a line starting with PARTIAL: and one indented line for each
-missing --line value with its reason. Each event follows as a line starting
-with a colon and its line number, then its text indented four spaces. That
-line carries omitted_content when the event has it, and a note follows text a
-cap cut. A parenthesized count marks each place where the session's other
-events are not shown. A final line reports the events the --max-bytes cap left
-out and the line to resume at.`)
+Text output prints the session as search text output does, with its ID after
+id=, and the count of events shown. A partial result then has a line starting
+with PARTIAL: and one indented line for each missing --line value with its
+reason. Each event follows as a line starting with a colon and its line
+number, then its text indented four spaces. That line carries omitted_content
+when the event has it, and a note follows text a cap cut. A parenthesized
+count marks each place where the session's other events are not shown. A final
+line reports the events the --max-bytes cap left out and the line to resume
+at.`)
 }
