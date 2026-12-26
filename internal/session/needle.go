@@ -106,7 +106,7 @@ func (n *needle) lookBack(text []byte, offset int) int {
 	if n == nil || !n.leading {
 		return 0
 	}
-	_, width := utf8.DecodeLastRune(text[:offset])
+	_, width := utf8.DecodeLastRune(text[max(0, offset-utf8.UTFMax):offset])
 	return offset - width
 }
 
