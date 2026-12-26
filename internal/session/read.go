@@ -158,7 +158,7 @@ const (
 // its end, or no selected line range holds a returned event. A report whose
 // Complete is false carries the events of the session found.
 func Read(ctx context.Context, roots Roots, query ReadQuery) (ReadReport, error) {
-	sessions, _, diagnostics, complete, requested := collect(ctx, roots, Filter{IDs: []string{query.ID}, IncludeSubagents: true}, query.ScriptCalls)
+	sessions, _, diagnostics, complete, requested, _ := collect(ctx, roots, Filter{IDs: []string{query.ID}, IncludeSubagents: true}, query.ScriptCalls)
 	report := ReadReport{Complete: complete, Diagnostics: diagnostics}
 	for _, entry := range sessions {
 		requested.record(entry.session, IDMatched, "")

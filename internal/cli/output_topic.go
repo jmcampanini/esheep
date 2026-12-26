@@ -5,8 +5,8 @@ import "github.com/spf13/cobra"
 func newOutputTopic() *cobra.Command {
 	return newHelpTopic("output", "Text and JSON reports, streams, and color", `This topic covers the streams, color, and JSON conventions of 'sessions list',
 'sessions search', and 'sessions read', then the session object, the list
-report, the search report, hit fields, and the outcomes of requested IDs.
-'esheep help read' describes the report of 'sessions read'.
+report, the search report, hit fields, shared IDs, and the outcomes of
+requested IDs. 'esheep help read' describes the report of 'sessions read'.
 
 Streams
 
@@ -50,8 +50,10 @@ List report
 
 In text output each row carries the harness, session ID, recorded start time
 (or file modification time when unavailable), archive state, origin, project
-directories, title where one is recorded, and the canonical transcript path.
-Best-effort fields a grammar does not record appear as -.
+directories, and title where one is recorded. Best-effort fields a grammar
+does not record appear as -. When a listed session shares its ID, a last
+column holds the canonical transcript path of each such session, and - for the
+others. 'Shared IDs' below says when that is.
 
 list keeps the 20 most recent sessions that pass every filter. --limit N keeps
 N instead, and N must be at least 1. --all keeps every one and cannot combine
@@ -88,12 +90,16 @@ whatever the page.
 
 Text output begins with the same summary: matched, searched, and returned
 counts, the sources, the next cursor when more sessions remain, and the line
-for each requested ID. A session with omitted hits ends with a line counting
-them, which are the earlier ones under --from-end. With --full-text each
-hit's text follows its line, indented four spaces, with a note after text the
-cap cut. Text output labels calls as call:<tool> and results as
-result:<tool>, using ? for an unknown tool name, and shows origin and recorded
-call IDs.
+for each requested ID. Each session then begins with its harness, id= followed
+by the full session ID, recorded start time (or file modification time when
+unavailable), project directories, title where one is recorded, archive state,
+and origin. The canonical transcript path follows on the next line only for a
+session that shares its ID, as 'Shared IDs' below describes. A session with
+omitted hits ends with a line counting them, which are the earlier ones under
+--from-end. With --full-text each hit's text follows its line, indented four
+spaces, with a note after text the cap cut. Text output labels calls as
+call:<tool> and results as result:<tool>, using ? for an unknown tool name,
+and shows origin and recorded call IDs.
 
 Search sessions also contain "hits", the returned matching events;
 "matched_hits", every matching event in the session; and "omitted_hits", the
@@ -125,6 +131,19 @@ request, false for known ordinary arguments, and null when unknown.
 Neither a request nor a failure establishes execution or approval.
 Text output shows sandbox= and escalation_requested= with unknown for
 missing evidence. It also shows policy= when a policy was recorded.
+
+Shared IDs
+
+Several transcripts can carry one session ID, and 'sessions read' then needs
+--path as well. List and search text output show the path of a session whose
+ID the scan found on another session too, even when a filter, --limit, or the
+search left the other one out. They omit the path of every other session,
+which --json and 'sessions read' give. A scan does not read the IDs of
+transcripts that --since skips by modification time, that --harness or
+--archive-state leaves out by location, or, without --subagents and --id, that
+are stored as subagents. An ID shared only with one of those appears without a
+path. 'sessions read' looks among all of them and never picks one, so it fails
+and lists their paths.
 
 Requested IDs
 

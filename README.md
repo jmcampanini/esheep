@@ -39,7 +39,7 @@ mise run build
 
 | Command | Result |
 |---|---|
-| `esheep sessions list [--json]` | List the most recent harness sessions with their canonical transcript paths; `--all` lists every one. |
+| `esheep sessions list [--json]` | List the most recent harness sessions with the IDs that `esheep sessions read` takes; `--all` lists every one. |
 | `esheep sessions search [pattern] [--json]` | Search session transcripts in place; hits address transcript lines. |
 | `esheep sessions read --id <id> [--line <lines>] [--json]` | Read a session's events with their recorded text, all of them or those on chosen transcript lines. |
 

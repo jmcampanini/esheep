@@ -12,26 +12,29 @@ caps, resuming, what an event holds, incomplete scans, and the report.
 Choosing the session
 
 --id is required. It is one exact, case-sensitive session ID, as 'sessions
-list' and 'sessions search' print it. It selects among every transcript,
-including subagent transcripts, whatever the archive state. An ID that names
-no session fails with exit 1; so does an ID that names several transcripts
-without --path, with their paths in the message. Either failure prints nothing
-on stdout, with --json too. When the scan was incomplete the failure says that
-the ID may exist, and when transcripts carry the ID but cannot be read or hold
-no saved conversation event, it names them. Cowork accepts its full scoped ID
-or its local_<id> component.
+list' and 'sessions search' print it; search text output puts it after id=.
+Take an ID with leading, trailing, or repeated spaces or with control
+characters from --json, because text output changes those. --id selects among
+every transcript, including subagent transcripts, whatever the archive state.
+An ID that names no session fails with exit 1; so does an ID that names
+several transcripts without --path, with their paths in the message. Either
+failure prints nothing on stdout, with --json too. When the scan was
+incomplete the failure says that the ID may exist, and when transcripts carry
+the ID but cannot be read or hold no saved conversation event, it names them.
+Cowork accepts its full scoped ID or its local_<id> component.
 
 --path selects one of several transcripts that carry the --id value. It must
 equal the "path" of one of them character for character, as 'sessions list'
-and 'sessions search' report it. Take a path with repeated spaces or control
-characters from --json, because text output changes those. --path only chooses
-among the transcripts discovered under the configured session roots. It is
-never opened or looked up as a file, so a relative path, another spelling of
-the same file, a file outside those roots, and a transcript with another ID
-all fail with exit 1 and nothing on stdout, listing the paths that carry the
-ID. When the scan was incomplete the failure says instead that it could not
-confirm the path has the ID. An ID that names one transcript still has to
-match --path when it is given. An empty --path fails with exit 1.
+and 'sessions search' report it with --json. Their text output shows the path
+of a session that shares its ID, as 'esheep help output' describes, but
+changes repeated spaces and control characters. --path only chooses among the
+transcripts discovered under the configured session roots. It is never opened
+or looked up as a file, so a relative path, another spelling of the same file,
+a file outside those roots, and a transcript with another ID all fail with
+exit 1 and nothing on stdout, listing the paths that carry the ID. When the
+scan was incomplete the failure says instead that it could not confirm the
+path has the ID. An ID that names one transcript still has to match --path
+when it is given. An empty --path fails with exit 1.
 
 Selecting events
 
@@ -177,12 +180,13 @@ once as the harness names it, for example image. Each event also contains
 
 Text report
 
-Text output prints the session and the count of events shown. A partial
-result then has a line starting with PARTIAL: and one indented line for each
-missing --line value with its reason. Each event follows as a line starting
-with a colon and its line number, then its text indented four spaces. That
-line carries omitted_content when the event has it, and a note follows text a
-cap cut. A parenthesized count marks each place where the session's other
-events are not shown. A final line reports the events the --max-bytes cap left
-out and the line to resume at.`)
+Text output prints the session as search text output does, with its ID after
+id= and always with its path, and the count of events shown. A partial result
+then has a line starting with PARTIAL: and one indented line for each missing
+--line value with its reason. Each event follows as a line starting with a
+colon and its line number, then its text indented four spaces. That line
+carries omitted_content when the event has it, and a note follows text a cap
+cut. A parenthesized count marks each place where the session's other events
+are not shown. A final line reports the events the --max-bytes cap left out
+and the line to resume at.`)
 }
