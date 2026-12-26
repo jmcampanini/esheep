@@ -26,8 +26,9 @@ func addFlagGroups(command *cobra.Command, topics []string, groups ...*pflag.Fla
 		command.Flags().AddFlagSet(group)
 	}
 	command.SetUsageFunc(func(command *cobra.Command) error {
-		if help := command.Flags().Lookup("help"); help != nil {
-			groups[len(groups)-1].AddFlag(help)
+		last := groups[len(groups)-1]
+		if help := command.Flags().Lookup("help"); help != nil && last.Lookup("help") == nil {
+			last.AddFlag(help)
 		}
 		var usage strings.Builder
 		fmt.Fprintf(&usage, "Usage:\n  %s\n", command.UseLine())

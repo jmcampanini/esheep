@@ -194,3 +194,15 @@ func loadNeverCalled(t *testing.T) configLoader {
 		return config.LoadResult{}, errors.New("help loaded configuration")
 	}
 }
+
+func TestSessionCommandHelpRendersTwiceOnOneTree(t *testing.T) {
+	command, _, err := newRootCommand(config.Load).Find([]string{"sessions", "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command.InitDefaultHelpFlag()
+	first := command.UsageString()
+	if second := command.UsageString(); second != first || !strings.Contains(first, "-h, --help") {
+		t.Errorf("second usage differs from the first or lacks the help flag:\n%s", second)
+	}
+}
