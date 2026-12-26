@@ -282,6 +282,7 @@ type processResult struct {
 
 func runEsheep(t *testing.T, environment map[string]string, args ...string) processResult {
 	t.Helper()
+	t.Logf("esheep %q", args)
 	command := exec.Command(binaryPath, args...)
 	command.Env = processEnvironment(environment)
 	return runProcess(t, command)
@@ -491,7 +492,7 @@ func TestSessionsWorkflow(t *testing.T) {
 	}
 
 	const compressedID = "11111111-1111-4111-8111-111111111111"
-	read := runEsheep(t, environment, "sessions", "read", "--id", compressedID, "--line", "2", "--context", "1", "--json")
+	read := runEsheep(t, environment, "sessions", "read", "--id", compressedID, "--path", matches.Sessions[0].Path, "--line", "2", "--context", "1", "--json")
 	assertSuccessWithDiagnostics(t, read, "root-missing")
 	var events struct {
 		Events []struct {
@@ -529,6 +530,27 @@ func TestSessionsWorkflow(t *testing.T) {
 
 	if got := snapshotTree(t, home); got != storesBefore {
 		t.Fatal("sessions commands modified a session store")
+	}
+
+	writeSessionTranscript(t, filepath.Join(codexDay, "broken.jsonl.zst"), "invalid compression")
+	storesBefore = snapshotTree(t, home)
+	incomplete := runEsheep(t, environment, "sessions", "search", "GOMODCACHE", "--json")
+	var partial struct {
+		Complete    *bool
+		MatchedHits int `json:"matched_hits"`
+		Sessions    []session
+	}
+	if err := json.Unmarshal([]byte(incomplete.stdout), &partial); err != nil || incomplete.exitCode != 1 ||
+		partial.Complete == nil || *partial.Complete || partial.MatchedHits != 2 ||
+		!strings.Contains(incomplete.stderr, "transcript-read") || !strings.HasSuffix(incomplete.stderr, "esheep: session search is incomplete\n") {
+		t.Fatalf("search with damaged rollout = %#v, want two hits and an incomplete scan", incomplete)
+	}
+	if len(partial.Sessions) != 1 || partial.Sessions[0].Path != filepath.Join(claudeProject, "11111111-aaaa-bbbb-cccc-222222222222.jsonl") ||
+		len(partial.Sessions[0].Hits) != 2 || partial.Sessions[0].Hits[0].Line != 1 || partial.Sessions[0].Hits[1].Line != 2 {
+		t.Fatalf("incomplete search lost the Claude hits on lines 1 and 2: %+v", partial.Sessions)
+	}
+	if got := snapshotTree(t, home); got != storesBefore {
+		t.Fatal("incomplete search modified a session store")
 	}
 }
 
@@ -662,7 +684,9 @@ func TestCommandSandboxSearch(t *testing.T) {
 	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
 	writeSessionTranscript(t, filepath.Join(home, ".claude", "projects", "project", "sample.jsonl"),
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","id":"call","input":{"command":"build","dangerouslyDisableSandbox":true}}]}}`,
-		`{"type":"user","sandboxed":false,"message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"ok"}]}}`)
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","id":"other","input":{"command":"lint"}}]}}`,
+		`{"type":"user","sandboxed":false,"message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"build failed","is_error":true}]}}`,
+		`{"type":"user","sandboxed":true,"message":{"content":[{"type":"tool_result","tool_use_id":"other","content":"ok"}]}}`)
 	args := []string{"sessions", "search", "--harness", "claude", "--sandbox", "outside", "--escalation-requested"}
 	found := runEsheep(t, env, append(args, "--json", "--full-text")...)
 	assertSuccess(t, found)
@@ -686,11 +710,23 @@ func TestCommandSandboxSearch(t *testing.T) {
 	if hit.Line != 1 || !strings.Contains(hit.Text, "build") || hit.Sandbox.Execution != "outside" || !hit.Sandbox.Requested {
 		t.Fatalf("hit: %+v", hit)
 	}
-	for _, args := range [][]string{args, {"sessions", "read", "--id", "sample", "--line", "2"}} {
+	for _, args := range [][]string{args, {"sessions", "read", "--id", "sample", "--line", "3"}} {
 		result := runEsheep(t, env, args...)
 		if result.exitCode != 0 || !strings.Contains(result.stdout, "sandbox=outside escalation_requested=true") {
 			t.Errorf("%v: %#v", args, result)
 		}
+	}
+	failed := sessionsJSON(t, env, "search", "--harness", "claude", "--errors", "--sandbox", "outside")
+	calls := sessionsJSON(t, env, "search", "--harness", "claude", "--arg", "command=build")
+	for _, result := range []sessionReport{failed, calls} {
+		if len(result.Sessions) != 1 || len(result.Sessions[0].Hits) != 1 {
+			t.Fatalf("want one matching event, got %+v", result)
+		}
+	}
+	failure, call := failed.Sessions[0], calls.Sessions[0]
+	if failure.Path != call.Path || failure.Hits[0].Line != 3 || !failure.Hits[0].Error || failure.Hits[0].CallID != "call" ||
+		call.Hits[0].Line != 1 || call.Hits[0].CallID != failure.Hits[0].CallID {
+		t.Fatalf("want failed build paired across interleaved calls, got %+v and %+v", failure, call)
 	}
 	for _, flags := range [][]string{{"--sandbox", "bad"}, {"--sandbox="}, {"--sandbox", "unknown", "--role", "user"}, {"--raw", ".", "--escalation-requested"}} {
 		result := runEsheep(t, env, append([]string{"sessions", "search"}, flags...)...)

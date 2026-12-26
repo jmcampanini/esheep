@@ -1,0 +1,1 @@
+esheep: ID "shared" names 2 transcripts, so read cannot choose one; pass --path with one of these: $HOME/.claude/projects/a/shared.jsonl, $HOME/.claude/projects/b/shared.jsonl
