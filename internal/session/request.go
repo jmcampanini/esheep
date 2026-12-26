@@ -169,13 +169,13 @@ func (p RequestPage) Resolve() (Page, error) {
 // was not given. The default applies only when neither all nor filter's IDs
 // say which sessions to keep.
 func ResolveListLimit(filter Filter, all bool, limit *int) (int, error) {
+	if all && limit != nil {
+		return 0, errors.New("--all cannot combine with --limit")
+	}
+	if limit != nil && *limit < 1 {
+		return 0, errLimitTooLow
+	}
 	if limit != nil {
-		if all {
-			return 0, errors.New("--all cannot combine with --limit")
-		}
-		if *limit < 1 {
-			return 0, errLimitTooLow
-		}
 		return *limit, nil
 	}
 	if all || len(filter.IDs) != 0 {

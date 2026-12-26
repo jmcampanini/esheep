@@ -79,7 +79,7 @@ func TestListKeepsTheTwentyMostRecentSessionsUnlessAskedForMore(t *testing.T) {
 		!strings.Contains(text.stdout, "day-03.jsonl") || strings.Contains(text.stdout, "day-02.jsonl") {
 		t.Errorf("text list = %q, want an omission line and the 20 most recent sessions", text.stdout)
 	}
-	if all := list("--all"); strings.Contains(all.stdout, "omitted") || !strings.Contains(all.stdout, "day-01.jsonl") {
+	if all := list("--all"); !strings.HasPrefix(all.stdout, " HARNESS") || !strings.Contains(all.stdout, "day-01.jsonl") {
 		t.Errorf("text list --all = %q, want every session and no omission line", all.stdout)
 	}
 }
