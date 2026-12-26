@@ -15,10 +15,14 @@ func newHelpCommand() *cobra.Command {
 no name is given. Nested commands use their full path, such as 'sessions
 search'. An unknown name fails with one diagnostic line on stderr.
 
+The topics are exit-codes, filters, harnesses, origin, output, read, and
+search. 'help search' and 'help read' print topics; 'help sessions search'
+and 'help sessions read' print the help of those commands.
+
 Help reads no files, changes nothing, never prompts, and works without an
 interactive terminal. Its output is plain text with no machine-readable
 format.`,
-		Example:           "  esheep help sessions search\n  esheep help exit-codes",
+		Example:           "  esheep help sessions search\n  esheep help search\n  esheep help exit-codes",
 		Args:              helpTopicArgs,
 		ValidArgsFunction: completeHelp,
 		RunE: func(command *cobra.Command, args []string) error {

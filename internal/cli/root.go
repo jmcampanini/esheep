@@ -106,10 +106,10 @@ A bare 'esheep' prints this help on stdout. Every command writes its
 payload to stdout and diagnostics to stderr; a failure ends with one
 'esheep: <message>' line in every output mode.
 Run 'esheep config' to inspect the effective configuration and resolved
-paths, 'esheep config --help' for every configuration key, and 'esheep
-help exit-codes' for exit statuses and the failure format. 'esheep help
-harnesses' states what is read for each harness, and 'esheep help origin'
-how a session's and an event's origin are decided.
+paths and 'esheep config --help' for every configuration key.
+
+Each command's --help lists its flags. The help topics listed below hold
+the reference text; 'esheep help <topic>' prints one.
 
 Common tasks:
   List recent sessions:          esheep sessions list
@@ -155,8 +155,12 @@ Command groups:
 		newCompletionCommand(),
 		newConfigCommand(load),
 		newExitCodesTopic(),
+		newFiltersTopic(),
 		newHarnessesTopic(),
 		newOriginTopic(),
+		newOutputTopic(),
+		newReadTopic(),
+		newSearchTopic(),
 		newSessionsCommand(load, operations),
 	)
 	for _, command := range root.Commands() {

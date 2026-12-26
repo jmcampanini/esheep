@@ -2,21 +2,12 @@ package cli
 
 import "github.com/spf13/cobra"
 
-// sessionTopicsHelp points a session command's help at the topics that hold
-// the reference text every session command shares.
-const sessionTopicsHelp = `'esheep help harnesses' describes what is read for each harness: storage
-locations, the files that qualify, projects, titles, archive state, subagent
-markers, and the diagnostics a scan reports. 'esheep help origin' describes
-session and event origins and the conventions that recognize delegated
-sessions.`
-
 func newHarnessesTopic() *cobra.Command {
 	return newHelpTopic("harnesses", "What esheep reads for each harness", `esheep reads the sessions of five harnesses where each harness keeps them.
 This topic states which files are read for each harness and where a
 session's projects, title, archive state, and subagent marker come from.
 'sessions list', 'sessions search', and 'sessions read' all follow it.
-
-`+sessionSinceHelp+`
+'esheep help filters' describes which transcripts --since skips.
 
 Session roots default to ~/.claude/projects, ~/.pi/agent/sessions,
 ~/.codex/sessions, and ~/.codex/archived_sessions. Configure the Claude and Pi

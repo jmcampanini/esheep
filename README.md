@@ -43,7 +43,7 @@ mise run build
 | `esheep sessions search [pattern] [--json]` | Search session transcripts in place; hits address transcript lines. |
 | `esheep sessions read --id <id> [--line <lines>] [--json]` | Read a session's events with their recorded text, all of them or those on chosen transcript lines. |
 
-The canonical reference is `esheep --help`, each command's `--help`, and the help topics `esheep help exit-codes`, `esheep help harnesses`, and `esheep help origin`.
+The canonical reference is `esheep --help`, each command's `--help`, and the help topics `esheep help search`, `esheep help filters`, `esheep help output`, `esheep help read`, `esheep help harnesses`, `esheep help origin`, and `esheep help exit-codes`.
 
 
 ## Configuration

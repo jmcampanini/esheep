@@ -9,123 +9,8 @@ import (
 	"github.com/jmcampanini/esheep/internal/config"
 	"github.com/jmcampanini/esheep/internal/session"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
-
-const sessionIDHelp = `--id selects exact, case-sensitive session IDs. Repeat the flag or use
-comma-separated IDs to select any of them; all other filters still apply,
-including --subagents. Empty IDs fail with exit 1. Cowork accepts either its
-full scoped ID or its complete local_<id> component; the latter selects every
-matching scope. Output retains full scoped IDs. Multiple files sharing an ID
-remain separate results; 'sessions read --path' selects one of them. A
-completed scan that returns no session for an ID exits 0; the report says what
-became of each requested ID, as described below.
-When a scan finds a matching ID but excludes the session as a subagent, it
-also reports subagent-excluded without changing complete.
-
---exclude-id leaves out the sessions that --id with the same value would
-select, by the same exact matching and with the same repeated or
-comma-separated values. A session named by both flags is left out. Exclusion
-comes before --limit, cursors, and every count, so no count includes an
-excluded session. Leaving one out is reported only for a session --id also
-names, in "requested_ids" as described below.
-
-ID values cannot contain line breaks. Values use CSV quoting: to select the
-ID a"b,c, pass --id '"a""b,c"'.
-
-ID filtering rejects nonmatches and excluded IDs before further metadata reads
-where possible. Claude and Cowork use path-derived IDs. Codex and Work read
-the first-line header, whose ID takes precedence over the filename fallback.
-Pi retains its bounded metadata read. Matching sessions keep the same metadata
-and eligibility rules as an unfiltered scan. Errors in skipped content or
-companion metadata are not reported; discovery failures and failures reading
-required IDs or matching transcripts still affect completeness.`
-
-const sessionRequestedIDsHelp = `"requested_ids" has one entry for each distinct --id value, in the order given,
-and is [] without --id. An entry holds "id", "status", and "transcripts", the
-transcripts the scan examined that carry the ID, sorted by path. Each has
-"harness", "path", and its own "status":
-
-  matched             list: the session passed every filter, whether or not
-                      --limit left it out. search: it has at least one
-                      matching event, on this page or another.
-  no-matching-events  The transcript was searched. list: no event is in the
-                      period. search: no event matched.
-  excluded            A filter left the transcript out. "reason" names the
-                      first that did: exclude-id (--exclude-id also names
-                      the session), no-conversation (a Work or Cowork file
-                      with no saved conversation event), archive-state,
-                      harness (a Codex or Work session in the directories the
-                      two share), project, or subagent. exclude-id,
-                      archive-state, harness, and project name the flag that
-                      did it; for subagent, pass --subagents.
-  unreadable          The transcript carries the ID but reading it failed or
-                      the scan stopped first.
-
-An entry's status is the first of those four, in that order, that any of its
-transcripts has. An entry without transcripts is one of:
-
-  not-found           The scan was complete and no transcript it examined
-                      carries the ID.
-  unknown             The ID was not seen but may exist. "reason" is
-                      incomplete-scan when "complete" is false, otherwise
-                      since-skipped-transcripts when --since skipped any
-                      transcript by modification time before reading its ID.
-
-not-found covers only what the filters selected. --harness limits the roots,
-and --archive-state leaves out whole roots and every transcript in one of the
-two Codex directories, so the ID may exist there. So may one under a root that
-is missing or not configured. "reason" appears only where described here.
-
-Text output gives each requested ID one line with the ID in double quotes,
-its status, each of its transcripts with that transcript's outcome, and what
-to change. These outcomes never change the exit status; only an incomplete
-scan fails.`
-
-const sessionJSONHelp = `The JSON object contains "complete", "period", "requested_ids",
-"searched_sessions", and "sessions". "period" always holds the resolved since
-and until instants, each null when open. An empty result has "sessions": [].
-Each session contains "harness" and "id" strings, "path" naming the canonical
-transcript, "projects" as an array of directory paths, "archived" and
-"subagent" booleans, and "modified_at" as an RFC 3339 timestamp. "started_at"
-is an RFC 3339 timestamp omitted when unknown; "title" is a string omitted
-when unavailable. Sessions sort by start time, falling back to modification
-time, most recent first. "complete" covers discovery and required reads. It
-can be true when --since skips files.
-
-Each session has an "origin" object with "kind" (unknown, human, automation,
-agent, or subagent) and, where something was recorded, "evidence".
-'esheep help origin' defines both. Text output also shows origins and
-evidence.`
-
-const sessionSinceHelp = `With --since, list and search skip transcripts whose filesystem modification
-time is more than 24 hours before the resolved start of the period. The
-24-hour margin allows for clock skew. This check precedes ID lookup and
-decompression, even with --id. Skipped files produce no read diagnostics.
-Backdated files can silently hide qualifying events even when "complete" is
-true. Omit --since to check those files too. --until never skips files.`
-
-const sessionPeriodHelp = sessionSinceHelp + `
-
-In the remaining transcripts, an event qualifies when its recorded timestamp
-satisfies since <= timestamp < until. Omitted bounds are unrestricted.
-The session's start time does not affect which events qualify.
-
-Dates (2026-01-02) are inclusive local calendar days. --since starts at local
-midnight on that date; --until ends at local midnight on the next date. Day
-counts (7d) and durations (36h) subtract elapsed time from one clock reading
-and resolve to exact instants at either bound.
-
-Date-times are exact instants at either bound: an event recorded at that
-instant is kept by --since and left out by --until, which does not extend to
-the end of the day. With Z or a numeric offset they are RFC 3339 instants
-(2026-01-02T15:04:05Z, 2026-01-02T15:04:05.123+02:00) and need seconds.
-Without one they are read in the local time zone (2026-01-02T15:04:05,
-2026-01-02T15:04). Fractional seconds take up to nine digits. A local
-date-time that a clock change skips or repeats is read with one of the two
-offsets around that change; pass an offset to choose.
-
-Any other form is a failure with exit 1, as is a since at or after until,
-which names both resolved instants.`
 
 func newSessionsCommand(load configLoader, operations commandOperations) *cobra.Command {
 	command := &cobra.Command{
@@ -142,9 +27,22 @@ points at the canonical transcript file so the original can be read directly.
 
 A bare 'esheep sessions' prints this help on stdout. Every command in
 this group writes its report to stdout and diagnostics to stderr, offers
-the report as one JSON document, and never prompts.
+the report as one JSON document, and never prompts. A flag listed without a
+value also takes =true or =false, as in --subagents=false.
 
-` + sessionTopicsHelp,
+Each command's --help lists its flags. The help topics hold the reference:
+
+  esheep help search      What 'sessions search' matches and how it pages.
+  esheep help filters     The session and period filters of list and search.
+  esheep help output      Text and JSON reports, streams, and color.
+  esheep help read        What 'sessions read' returns, its caps, and resuming.
+  esheep help harnesses   What is read for each harness: storage locations,
+                          the files that qualify, projects, titles, archive
+                          state, subagent markers, and the diagnostics a scan
+                          reports.
+  esheep help origin      Session and event origins and the conventions that
+                          recognize delegated sessions.
+  esheep help exit-codes  Exit statuses and the failure format.`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			return command.Help()
@@ -170,15 +68,17 @@ type sessionFilterFlags struct {
 	until        string
 }
 
-func registerSessionFilterFlags(command *cobra.Command, flags *sessionFilterFlags) {
-	command.Flags().StringVar(&flags.archiveState, "archive-state", config.DefaultArchiveState, "limit to archive state (all, active, archived)")
-	command.Flags().StringArrayVar(&flags.excludeIDs, "exclude-id", nil, "leave out exact session IDs, even those --id selects; repeatable or comma-separated")
-	command.Flags().StringSliceVar(&flags.harnesses, "harness", nil, "limit to harnesses (chatgpt-work, claude, claude-cowork, codex, pi); repeatable or comma-separated")
-	command.Flags().StringArrayVar(&flags.ids, "id", nil, "limit to exact session IDs; repeatable or comma-separated")
-	command.Flags().StringVar(&flags.project, "project", "", "limit to sessions with any project path containing this text")
-	command.Flags().StringVar(&flags.since, "since", "", "keep activity recorded at or after a day count (7d), duration (36h), local date (2026-01-02), or date-time (2026-01-02T15:04:05Z; local without an offset)")
-	command.Flags().BoolVar(&flags.subagents, "subagents", false, "include subagent transcripts and embedded child activity")
-	command.Flags().StringVar(&flags.until, "until", "", "keep activity recorded before a day count, duration, date-time, or the end of a local date")
+func newSessionFilterFlags(flags *sessionFilterFlags) *pflag.FlagSet {
+	group := newFlagGroup("Session filters")
+	group.StringArrayVar(&flags.ids, "id", nil, "only these exact session IDs; repeat or use commas")
+	group.StringArrayVar(&flags.excludeIDs, "exclude-id", nil, "never these exact session IDs, even with --id")
+	group.StringSliceVar(&flags.harnesses, "harness", nil, "chatgpt-work, claude, claude-cowork, codex, pi")
+	group.StringVar(&flags.project, "project", "", "sessions with this text in any project path")
+	group.StringVar(&flags.archiveState, "archive-state", config.DefaultArchiveState, "all, active, or archived")
+	group.StringVar(&flags.since, "since", "", "7d, 36h, 2026-01-02, or 2026-01-02T15:04:05Z onward")
+	group.StringVar(&flags.until, "until", "", "before a --since form; a date ends with that day")
+	group.BoolVar(&flags.subagents, "subagents", false, "add subagent sessions, left out by default")
+	return group
 }
 
 // requestFilter converts the flag values into the request form, resolving

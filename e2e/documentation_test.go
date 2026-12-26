@@ -35,6 +35,12 @@ func TestDocumentedCommandsMatchBinaryHelp(t *testing.T) {
 			t.Errorf("README.md does not document %q", command.documentation)
 		}
 	}
+	for _, topic := range []string{"exit-codes", "filters", "harnesses", "origin", "output", "read", "search"} {
+		assertSuccess(t, runEsheep(t, nil, "help", topic))
+		if !strings.Contains(readme, "`esheep help "+topic+"`") {
+			t.Errorf("README.md does not name help topic %q", topic)
+		}
+	}
 }
 
 func TestDocumentationLinksResolve(t *testing.T) {
