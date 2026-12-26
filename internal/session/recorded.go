@@ -2,7 +2,6 @@ package session
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 )
 
@@ -72,9 +71,16 @@ func (t eventText) String() string {
 // time keeps each match inside one recorded token. Other JSON values match as
 // compacted text, where a literal may span whitespace that the record has.
 func (n *needle) rulesOut(e event) bool {
-	if n == nil || (e.text.value != nil && !e.structured) {
+	if e.text.value != nil && !e.structured {
 		return false
 	}
-	mayMatch := func(s recordedString) bool { return n.start([]byte(s)) >= 0 }
-	return !mayMatch(recordedString(e.text.value)) && !slices.ContainsFunc(e.text.blocks, mayMatch)
+	if n.start([]byte(e.text.value)) >= 0 {
+		return false
+	}
+	for _, block := range e.text.blocks {
+		if n.start([]byte(block)) >= 0 {
+			return false
+		}
+	}
+	return true
 }

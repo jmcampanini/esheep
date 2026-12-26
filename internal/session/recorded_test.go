@@ -135,6 +135,8 @@ type jsonSpeller struct {
 	plain bool
 }
 
+func (s jsonSpeller) pick(values ...string) string { return values[s.IntN(len(values))] }
+
 func (s jsonSpeller) quote(text string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -148,7 +150,7 @@ func (s jsonSpeller) quote(text string) string {
 		case short >= 0 && !odd && (r != '/' || !s.plain && s.IntN(3) == 0):
 			b.WriteString(`\` + `"\/bfnrt`[short:short+1])
 		case odd || r < ' ':
-			format := []string{`\u%04x`, `\u%04X`}[s.IntN(2)]
+			format := s.pick(`\u%04x`, `\u%04X`)
 			for _, unit := range utf16.Encode([]rune{r}) {
 				fmt.Fprintf(&b, format, unit)
 			}
@@ -168,18 +170,18 @@ func (s jsonSpeller) text() string {
 	}
 	var b strings.Builder
 	for range s.IntN(9) {
-		b.WriteString(pieces[s.IntN(len(pieces))])
+		b.WriteString(s.pick(pieces...))
 	}
 	return b.String()
 }
 
 func (s jsonSpeller) string() string { return s.quote(s.text()) }
 
-func (s jsonSpeller) space() string { return []string{"", "", "", " ", "\t"}[s.IntN(5)] }
+func (s jsonSpeller) space() string { return s.pick("", "", "", " ", "\t") }
 
 func (s jsonSpeller) value() string {
 	scalar := func() string {
-		return s.space() + []string{s.string(), s.string(), s.quote("git"), "true", "null", "1.50", "-2E+3"}[s.IntN(7)] + s.space()
+		return s.space() + s.pick(s.string(), s.string(), s.quote("git"), "true", "null", "1.50", "-2E+3") + s.space()
 	}
 	return "{" + s.space() + s.quote("command") + s.space() + ":" + scalar() + "," + s.string() + ":[" + scalar() + "," + scalar() + "]}"
 }
@@ -217,7 +219,7 @@ var recordedEventShapes = []struct {
 		return `{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":` + s.string() + `}}`
 	}},
 	{name: "codex output", build: func(s jsonSpeller) string {
-		return `{"type":"response_item","payload":{"type":"function_call_output","output":` + []string{s.string(), s.textBlocks()}[s.IntN(2)] + `}}`
+		return `{"type":"response_item","payload":{"type":"function_call_output","output":` + s.pick(s.string(), s.textBlocks()) + `}}`
 	}},
 	{name: "codex prompt", build: func(s jsonSpeller) string {
 		return `{"type":"event_msg","payload":{"type":"user_message","message":` + s.string() + `}}`
@@ -226,7 +228,7 @@ var recordedEventShapes = []struct {
 		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":[` + s.string() + `,` + s.space() + s.string() + `],"aggregated_output":` + s.string() + `}}}`
 	}},
 	{name: "codex MCP call", build: func(s jsonSpeller) string {
-		failure := []string{`null`, `{"message":` + s.string() + `}`}[s.IntN(2)]
+		failure := s.pick(`null`, `{"message":`+s.string()+`}`)
 		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","arguments":` + s.value() + `,"result":{"content":` + s.textBlocks() + `},"error":` + failure + `}}}`
 	}},
 	{name: "codex MCP result", alwaysDecoded: true, build: func(s jsonSpeller) string {
@@ -257,7 +259,6 @@ func TestRecordedNeedleKeepsEveryMatch(t *testing.T) {
 				speller := jsonSpeller{Rand: random, plain: random.IntN(2) == 0}
 				visitRecordEvents([]byte(shape.build(speller)), func(e event) bool {
 					events++
-					// Pieces of the text itself match across any two characters.
 					text := []rune(e.text.String())
 					tried := slices.Clip(queries)
 					for range 4 {

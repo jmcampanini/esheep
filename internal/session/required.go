@@ -26,9 +26,6 @@ type requirement struct {
 	literals []literal
 }
 
-// spelling tells which runes have a fixed spelling in the text to search.
-type spelling func(r rune) bool
-
 // spelledPlainly excludes the replacement character because Go reads every
 // byte of invalid UTF-8 as one.
 func spelledPlainly(r rune) bool {
@@ -41,8 +38,9 @@ func spelledInJSON(r rune) bool {
 }
 
 // requiredBy returns the cheapest requirement found, without literals when
-// there is none.
-func requiredBy(tree *syntax.Regexp, fixed spelling) requirement {
+// there is none. fixed reports whether a rune has a fixed spelling in the text
+// to search.
+func requiredBy(tree *syntax.Regexp, fixed func(rune) bool) requirement {
 	e := newExtraction(fixed)
 	e.visit(tree)
 	e.gap()
@@ -53,12 +51,12 @@ func requiredBy(tree *syntax.Regexp, fixed spelling) requirement {
 // of the stretch since the last gap, a place that may hold other text.
 type extraction struct {
 	best   requirement
-	fixed  spelling
+	fixed  func(rune) bool
 	gapped bool
 	run    []literal
 }
 
-func newExtraction(fixed spelling) *extraction {
+func newExtraction(fixed func(rune) bool) *extraction {
 	return &extraction{fixed: fixed, run: []literal{nil}}
 }
 

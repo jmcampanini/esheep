@@ -28,6 +28,11 @@ func newNeedle(pattern *regexp.Regexp) *needle {
 	return requiredBy(tree, spelledPlainly).needle()
 }
 
+// hidingEscape begins the escapes that may hide a literal, since JSON may spell
+// any character as \uXXXX and a slash as \/. An escape in nested JSON still
+// shows both of its characters, unless one of them is hidden the same way.
+var hidingEscape = literal{{`\`}, {"u", "/"}}
+
 // newRecordedNeedle returns a needle for JSON strings that are still spelled as
 // recorded, which may nest JSON in a string. The offset it finds means nothing;
 // only the lack of one does.
@@ -36,15 +41,13 @@ func newRecordedNeedle(pattern *regexp.Regexp) *needle {
 	if program == nil {
 		return nil
 	}
-	required := requiredBy(tree, spelledInJSON)
-	if required.literals == nil {
+	n := requiredBy(tree, spelledInJSON).needle()
+	if n == nil {
 		return nil
 	}
-	// JSON may spell any character as \uXXXX and a slash as \/, so text with
-	// either escape may hide a literal. An escape in nested JSON still shows
-	// both of its characters, unless one of them is hidden the same way.
-	hiding := literal{{`\`}, {"u", "/"}}
-	return requirement{literals: append(required.literals, hiding)}.needle()
+	n.leading = false
+	n.targets = append(n.targets, newTarget(hidingEscape))
+	return n
 }
 
 // compilePattern returns no program for a pattern too large to analyze.
