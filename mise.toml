@@ -35,12 +35,14 @@ run = "go test -count=1 -race ./..."
 [tasks.e2e]
 description = "Run the CLI workflows against a fresh build or ESHEEP_E2E_BINARY."
 run = '''
-if [ -z "${ESHEEP_E2E_BINARY:-}" ]; then
-  mise run build
-  export ESHEEP_E2E_BINARY="$PWD/build/esheep"
-elif [ "${ESHEEP_E2E_BINARY#/}" = "$ESHEEP_E2E_BINARY" ]; then
-  export ESHEEP_E2E_BINARY="${MISE_ORIGINAL_CWD:-$PWD}/$ESHEEP_E2E_BINARY"
-fi
+case "${ESHEEP_E2E_BINARY:-}" in
+  "")
+    mise run build
+    export ESHEEP_E2E_BINARY="$PWD/build/esheep"
+    ;;
+  /*) ;;
+  *) export ESHEEP_E2E_BINARY="${MISE_ORIGINAL_CWD:-$PWD}/$ESHEEP_E2E_BINARY" ;;
+esac
 go test -count=1 -race -v ./e2e
 '''
 

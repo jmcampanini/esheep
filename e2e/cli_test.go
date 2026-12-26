@@ -716,17 +716,11 @@ func TestCommandSandboxSearch(t *testing.T) {
 			t.Errorf("%v: %#v", args, result)
 		}
 	}
-	failed := sessionsJSON(t, env, "search", "--harness", "claude", "--errors", "--sandbox", "outside")
-	calls := sessionsJSON(t, env, "search", "--harness", "claude", "--arg", "command=build")
-	for _, result := range []sessionReport{failed, calls} {
-		if len(result.Sessions) != 1 || len(result.Sessions[0].Hits) != 1 {
-			t.Fatalf("want one matching event, got %+v", result)
-		}
-	}
-	failure, call := failed.Sessions[0], calls.Sessions[0]
-	if failure.Path != call.Path || failure.Hits[0].Line != 3 || !failure.Hits[0].Error || failure.Hits[0].CallID != "call" ||
-		call.Hits[0].Line != 1 || call.Hits[0].CallID != failure.Hits[0].CallID {
-		t.Fatalf("want failed build paired across interleaved calls, got %+v and %+v", failure, call)
+	failedSession, failure := singleHit(t, sessionsJSON(t, env, "search", "--harness", "claude", "--errors", "--sandbox", "outside"))
+	calledSession, call := singleHit(t, sessionsJSON(t, env, "search", "--harness", "claude", "--arg", "command=build"))
+	if failedSession.Path != calledSession.Path || failure.Line != 3 || !failure.Error || failure.CallID != "call" ||
+		call.Line != 1 || call.CallID != failure.CallID {
+		t.Fatalf("want failed build paired across interleaved calls, got %+v and %+v", failedSession, calledSession)
 	}
 	for _, flags := range [][]string{{"--sandbox", "bad"}, {"--sandbox="}, {"--sandbox", "unknown", "--role", "user"}, {"--raw", ".", "--escalation-requested"}} {
 		result := runEsheep(t, env, append([]string{"sessions", "search"}, flags...)...)

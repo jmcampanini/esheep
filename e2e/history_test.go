@@ -79,6 +79,14 @@ func sessionsJSON(t *testing.T, env map[string]string, args ...string) sessionRe
 	return got
 }
 
+func singleHit(t *testing.T, report sessionReport) (session, event) {
+	t.Helper()
+	if len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != 1 {
+		t.Fatalf("want one session with one hit, got %+v", report)
+	}
+	return report.Sessions[0], report.Sessions[0].Hits[0]
+}
+
 func TestRecoverConversation(t *testing.T) {
 	env := history(t)
 	for _, tc := range []struct {
@@ -100,12 +108,7 @@ func TestRecoverConversation(t *testing.T) {
 			if listed.Harness != tc.harness || listed.ID != tc.id || listed.Path != filepath.Join(env["HOME"], tc.path) || listed.Archived != (tc.harness == "codex") {
 				t.Fatalf("list: got %+v, want %+v", listed, tc)
 			}
-			found := sessionsJSON(t, env, "search", "search tests", "--id", listed.ID, "--role", "assistant")
-			if len(found.Sessions) != 1 || len(found.Sessions[0].Hits) != 1 {
-				t.Fatalf("search: want one hit, got %+v", found)
-			}
-			match := found.Sessions[0]
-			hit := match.Hits[0]
+			match, hit := singleHit(t, sessionsJSON(t, env, "search", "search tests", "--id", listed.ID, "--role", "assistant"))
 			if match.ID != listed.ID || match.Path != listed.Path || hit.Line != tc.line || hit.Role != "assistant" {
 				t.Fatalf("search: got %+v, want %s line %d", match, listed.Path, tc.line)
 			}
@@ -124,12 +127,7 @@ func TestRecoverConversation(t *testing.T) {
 
 func TestInvestigateFailedCommand(t *testing.T) {
 	env := history(t)
-	failures := sessionsJSON(t, env, "search", "--errors", "--full-text")
-	if len(failures.Sessions) != 1 || len(failures.Sessions[0].Hits) != 1 {
-		t.Fatalf("want one failed command, got %+v", failures)
-	}
-	match := failures.Sessions[0]
-	hit := match.Hits[0]
+	match, hit := singleHit(t, sessionsJSON(t, env, "search", "--errors", "--full-text"))
 	failure := event{Line: 6, Role: "tool", Kind: "tool_result", CallID: "retry", Text: "search: missing index", Error: true}
 	if match.ID != "build" || hit != failure {
 		t.Fatalf("got %+v, want build failure %+v", match, failure)
@@ -161,9 +159,10 @@ func TestExportActivity(t *testing.T) {
 		}
 	}
 	check(sessionsJSON(t, env, append(args, "--all")...), want...)
-	flags := []string{"--limit", "1"}
+	args = append(args, "--limit", "1")
+	var cursor []string
 	for i, id := range want {
-		page := sessionsJSON(t, env, append(args, flags...)...)
+		page := sessionsJSON(t, env, append(args, cursor...)...)
 		check(page, id)
 		if i == len(want)-1 {
 			if page.HasMore || page.NextCursor != nil {
@@ -174,7 +173,7 @@ func TestExportActivity(t *testing.T) {
 		if !page.HasMore || page.NextCursor == nil || *page.NextCursor == "" {
 			t.Fatalf("missing continuation: %+v", page)
 		}
-		flags = []string{"--limit", "1", "--cursor", *page.NextCursor}
+		cursor = []string{"--cursor", *page.NextCursor}
 	}
 }
 
