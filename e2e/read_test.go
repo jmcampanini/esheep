@@ -79,3 +79,31 @@ func TestReadPartialAndSharedIDWorkflow(t *testing.T) {
 		t.Errorf("partial text = %#v, want the marking and line 3's event", text)
 	}
 }
+
+func TestTextSearchPrintsTheIDThatReadTakes(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config")}
+	const id = "11111111-1111-4111-8111-111111111111"
+	path := filepath.Join(home, ".codex", "sessions", "rollout-2026-08-21T09-00-00-"+id+"_22222222-2222-4222-8222-222222222222.jsonl")
+	writeSessionTranscript(t, path,
+		`{"type":"session_meta","timestamp":"2026-08-21T09:00:00Z","payload":{"id":"`+id+`","timestamp":"2026-08-21T09:00:00Z","cwd":"/demo","originator":"codex_cli_rs"}}`,
+		`{"type":"response_item","timestamp":"2026-08-21T09:00:01Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The copied ID opens this session."}]}}`)
+
+	search := runEsheep(t, env, "sessions", "search", "copied ID")
+	assertSuccessWithDiagnostics(t, search, "root-missing")
+	var printed []string
+	for _, field := range strings.Fields(search.stdout) {
+		if value, found := strings.CutPrefix(field, "id="); found {
+			printed = append(printed, value)
+		}
+	}
+	if !reflect.DeepEqual(printed, []string{id}) {
+		t.Fatalf("search printed the IDs %q, want only %q:\n%s", printed, id, search.stdout)
+	}
+
+	read := runEsheep(t, env, "sessions", "read", "--id", printed[0])
+	assertSuccessWithDiagnostics(t, read, "root-missing")
+	if !strings.Contains(read.stdout, "    The copied ID opens this session.\n") {
+		t.Errorf("read --id %s lacks the message search found:\n%s", printed[0], read.stdout)
+	}
+}

@@ -38,7 +38,7 @@ func TestHumanOutputRemovesTerminalControlsFromTranscriptData(t *testing.T) {
 
 func TestSearchDisplaysKindsOriginsAndRelationships(t *testing.T) {
 	report := session.SearchReport{Sessions: []session.Match{{
-		Session: session.Session{Harness: session.HarnessCodex, Path: "/events.jsonl", Origin: session.Origin{Kind: session.OriginAutomation, Evidence: map[string]string{"thread_source": "automation\n\x1b[31m", "source": "exec"}}},
+		Session: session.Session{Harness: session.HarnessCodex, ID: "demo\r\u202esession", Path: "/events.jsonl", Origin: session.Origin{Kind: session.OriginAutomation, Evidence: map[string]string{"thread_source": "automation\n\x1b[31m", "source": "exec"}}},
 		Hits: []session.Hit{
 			{Kind: session.KindToolCall, Role: session.RoleTool, Tool: "shell", CallID: "id\r\u202e", Origin: session.EventOrigin{Kind: session.EventOriginAgent}, Excerpt: "command"},
 			{Kind: session.KindToolResult, Role: session.RoleTool, ParentCallID: "parent\x1b", Origin: session.EventOrigin{Kind: session.EventOriginTool}, Excerpt: "output"},
@@ -51,7 +51,7 @@ func TestSearchDisplaysKindsOriginsAndRelationships(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, want := range []string{"origin=automation source=exec thread_source=automation", "call:shell", "result:?", "origin=agent call_id=id", "origin=tool parent_call_id=parent", "origin=harness origin.kind=task-notification"} {
+	for _, want := range []string{"codex  id=demo session  ", "origin=automation source=exec thread_source=automation", "call:shell", "result:?", "origin=agent call_id=id", "origin=tool parent_call_id=parent", "origin=harness origin.kind=task-notification"} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("output missing %q:\n%s", want, output.String())
 		}
@@ -68,7 +68,7 @@ func TestReadTextKeepsEventLinesAndReportsWhatIsNotShown(t *testing.T) {
 	at := time.Date(2026, 8, 20, 10, 0, 5, 0, time.Local)
 	nextLine := 31
 	report := session.ReadReport{
-		Session:       session.Session{Harness: session.HarnessClaude, Path: "/roots/claude/p/abc.jsonl", Projects: []string{"/proj"}, StartedAt: at, Origin: session.Origin{Kind: session.OriginUnknown}},
+		Session:       session.Session{Harness: session.HarnessClaude, ID: "abc", Path: "/roots/claude/p/abc.jsonl", Projects: []string{"/proj"}, StartedAt: at, Origin: session.Origin{Kind: session.OriginUnknown}},
 		TotalEvents:   9,
 		OmittedEvents: 1,
 		NextLine:      &nextLine,
@@ -86,7 +86,7 @@ func TestReadTextKeepsEventLinesAndReportsWhatIsNotShown(t *testing.T) {
 	}
 
 	want := strings.Join([]string{
-		"claude  2026-08-20 10:00  /proj  active  origin=unknown",
+		"claude  id=abc  2026-08-20 10:00  /proj  active  origin=unknown",
 		"/roots/claude/p/abc.jsonl",
 		"Showing 4 of 9 events.",
 		"",

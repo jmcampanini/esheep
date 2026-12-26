@@ -584,7 +584,7 @@ func TestSessionsSearchWritesHitsGroupedBySession(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	for _, want := range []string{
-		"claude  2026-08-20 10:00  /Users/u/proj  Debug permissions",
+		"claude  id=abc  2026-08-20 10:00  /Users/u/proj  Debug permissions",
 		"/roots/claude/p/abc.jsonl",
 		":2",
 		"result:Bash",
