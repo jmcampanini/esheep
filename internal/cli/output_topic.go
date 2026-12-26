@@ -136,7 +136,7 @@ Shared IDs
 
 Several transcripts can carry one session ID, and 'sessions read' then needs
 --path as well. List and search text output show the path of a session whose
-ID the scan found on another session too, even when a filter, --limit, or the
+ID the scan found on another session too, even when a filter, the limit, or the
 search left the other one out. They omit the path of every other session,
 which --json and 'sessions read' give. A scan does not read the IDs of
 transcripts that --since skips by modification time, that --harness or
