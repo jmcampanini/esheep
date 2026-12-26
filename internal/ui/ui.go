@@ -26,7 +26,7 @@ import (
 // and searched counts.
 func WriteSessionList(writer io.Writer, report session.ListReport, color bool) error {
 	if report.OmittedSessions > 0 {
-		if _, err := fmt.Fprintf(writer, "Showing %d of %d sessions; %d omitted by --limit.\n",
+		if _, err := fmt.Fprintf(writer, "Showing %d of %d sessions; %d omitted. Raise --limit or pass --all for more.\n",
 			len(report.Sessions), report.MatchedSessions, report.OmittedSessions); err != nil {
 			return err
 		}

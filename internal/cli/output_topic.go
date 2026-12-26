@@ -55,13 +55,16 @@ does not record appear as -. When a listed session shares its ID, a last
 column holds the canonical transcript path of each such session, and - for the
 others. 'Shared IDs' below says when that is.
 
---limit N keeps the N most recent sessions that pass every filter, and N must
-be at least 1. Without it list returns all of them. When it leaves sessions
+list keeps the 20 most recent sessions that pass every filter. --limit N keeps
+N instead, and N must be at least 1. --all keeps every one and cannot combine
+with --limit. With --id the default does not apply, so list returns every
+session the IDs select unless --limit is given. When a limit leaves sessions
 out, text output begins with a line counting them. The scan and its
 diagnostics cover every session either way. Reaching the limit exits 0.
 
 "matched_sessions" counts every session that passes the filters before
---limit, and "omitted_sessions" the ones --limit left out, 0 without it.
+the limit, and "omitted_sessions" the ones the limit left out. A script that
+needs every session passes --all or checks that "omitted_sessions" is 0.
 "searched_sessions" counts the sessions that passed every file and session
 filter and, under a period, were scanned for an event in it without a read
 error. Without a period it equals "matched_sessions". Text output ends with
@@ -133,7 +136,7 @@ Shared IDs
 
 Several transcripts can carry one session ID, and 'sessions read' then needs
 --path as well. List and search text output show the path of a session whose
-ID the scan found on another session too, even when a filter, --limit, or the
+ID the scan found on another session too, even when a filter, the limit, or the
 search left the other one out. They omit the path of every other session,
 which --json and 'sessions read' give. A scan does not read the IDs of
 transcripts that --since skips by modification time, that --harness or
@@ -150,7 +153,7 @@ transcripts the scan examined that carry the ID, sorted by path. Each has
 "harness", "path", and its own "status":
 
   matched             list: the session passed every filter, whether or not
-                      --limit left it out. search: it has at least one
+                      the limit left it out. search: it has at least one
                       matching event, on this page or another.
   no-matching-events  The transcript was searched. list: no event is in the
                       period. search: no event matched.

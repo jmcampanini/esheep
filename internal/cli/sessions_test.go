@@ -231,10 +231,10 @@ func TestSessionsListLimitReportsOmittedSessions(t *testing.T) {
 		omitted int
 		want    []string
 	}{
-		{name: "smaller", flags: []string{"--limit", "1"}, want: []string{"newest"}, omitted: 2, line: "Showing 1 of 3 sessions; 2 omitted by --limit.\n"},
+		{name: "smaller", flags: []string{"--limit", "1"}, want: []string{"newest"}, omitted: 2, line: "Showing 1 of 3 sessions; 2 omitted. Raise --limit or pass --all for more.\n"},
 		{name: "equal", flags: []string{"--limit", "3"}, want: []string{"newest", "middle", "oldest"}},
 		{name: "larger", flags: []string{"--limit", "4"}, want: []string{"newest", "middle", "oldest"}},
-		{name: "unlimited", want: []string{"newest", "middle", "oldest"}},
+		{name: "all", flags: []string{"--all"}, want: []string{"newest", "middle", "oldest"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			args := append([]string{"sessions", "list"}, test.flags...)
@@ -275,6 +275,7 @@ func TestSessionsFilterFailuresNameTheFlag(t *testing.T) {
 	}{
 		{args: []string{"list", "--limit", "0"}, want: "--limit must be at least 1"},
 		{args: []string{"list", "--limit", "-1"}, want: "--limit must be at least 1"},
+		{args: []string{"list", "--all", "--limit", "3"}, want: "--all cannot combine with --limit"},
 		{args: []string{"list", "--exclude-id", ""}, want: "--exclude-id must not be empty"},
 		{args: []string{"search", "x", "--exclude-id", "first\nsecond"}, want: "--exclude-id must not contain line breaks"},
 		{args: []string{"search", "x", "--exclude-id", "first,,second"}, want: "--exclude-id must not contain empty IDs"},

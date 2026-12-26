@@ -283,7 +283,7 @@ func (q ReadQuery) selectSession(sessions []located, carrying []RequestedTranscr
 	case !complete:
 		return located{}, fmt.Errorf("ID %q was not seen, but the scan was incomplete, so it may exist; the diagnostics name what could not be read", q.ID)
 	default:
-		return located{}, fmt.Errorf("no session has ID %q; 'sessions list --subagents' prints the IDs", q.ID)
+		return located{}, fmt.Errorf("no session has ID %q; 'sessions list --subagents --all' prints the IDs", q.ID)
 	}
 }
 

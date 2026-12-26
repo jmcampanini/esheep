@@ -164,16 +164,24 @@ func (p RequestPage) Resolve() (Page, error) {
 	return page, nil
 }
 
-// ResolveListLimit validates a list's limit and converts it into the limit
-// ListReport.Limit accepts. A nil limit was not given and keeps every session.
-func ResolveListLimit(limit *int) (int, error) {
-	if limit == nil {
-		return 0, nil
+// ResolveListLimit validates a list's size flags and converts them into the
+// limit ListReport.Limit accepts, where zero keeps every session. A nil limit
+// was not given. The default applies only when neither all nor filter's IDs
+// say which sessions to keep.
+func ResolveListLimit(filter Filter, all bool, limit *int) (int, error) {
+	if all && limit != nil {
+		return 0, errors.New("--all cannot combine with --limit")
 	}
-	if *limit < 1 {
+	if limit != nil && *limit < 1 {
 		return 0, errLimitTooLow
 	}
-	return *limit, nil
+	if limit != nil {
+		return *limit, nil
+	}
+	if all || len(filter.IDs) != 0 {
+		return 0, nil
+	}
+	return DefaultListLimit, nil
 }
 
 var errLimitTooLow = errors.New("--limit must be at least 1")

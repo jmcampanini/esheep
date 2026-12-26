@@ -8,11 +8,13 @@ import (
 	"time"
 )
 
-// Default page limits apply when a search sets neither a limit nor all.
+// DefaultHitLimit and DefaultLimit apply when a search sets neither a limit
+// nor all, and DefaultListLimit when a list sets neither and names no IDs.
 // DefaultTextBytes caps each hit's text when a search asks for text.
 const (
 	DefaultHitLimit  = 5
 	DefaultLimit     = 10
+	DefaultListLimit = 20
 	DefaultTextBytes = 24000
 )
 
