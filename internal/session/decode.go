@@ -89,7 +89,7 @@ type nestedDecoder interface {
 	decodeValue(d *recordDecoder, i int) (int, error)
 }
 
-var valueDecoders sync.Map // map[reflect.Type]valueDecoder
+var valueDecoders sync.Map
 
 func decoderFor(t reflect.Type) valueDecoder {
 	if decoder, ok := valueDecoders.Load(t); ok {

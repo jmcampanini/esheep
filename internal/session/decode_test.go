@@ -148,6 +148,11 @@ func TestDecodeRecordValues(t *testing.T) {
 	text := func(value string) claudeEnvelope {
 		return message(textOrBlocks[claudeContentItem]{occurrences: 1, text: value})
 	}
+	repeatedContent := func(items ...claudeContentItem) claudeRepeatedContent {
+		var record claudeRepeatedContent
+		record.Message.value.Content = items
+		return record
+	}
 	for _, test := range []struct {
 		name string
 		data string
@@ -165,17 +170,9 @@ func TestDecodeRecordValues(t *testing.T) {
 		{"repeated messages replace", `{"message":{"content":"a"},"message":{}}`, claudeEnvelope{}},
 		{"repeated content counts", `{"message":{"content":[{"id":"a"}],"content":"b"}}`, message(textOrBlocks[claudeContentItem]{occurrences: 2, text: "b"})},
 		{"repeated arrays merge by position", `{"message":{"content":[{"id":"a","text":"a"},{"id":"b"}],"content":[{"id":"c"}]}}`,
-			claudeRepeatedContent{Message: messageField[struct {
-				Content []claudeContentItem `json:"content"`
-			}]{value: struct {
-				Content []claudeContentItem `json:"content"`
-			}{Content: []claudeContentItem{{ID: "c", Text: "a"}}}}}},
+			repeatedContent(claudeContentItem{ID: "c", Text: "a"})},
 		{"elements dropped by a shorter repeat return", `{"message":{"content":[{"id":"a"},{"id":"b"}],"content":[{}],"content":[{},{}]}}`,
-			claudeRepeatedContent{Message: messageField[struct {
-				Content []claudeContentItem `json:"content"`
-			}]{value: struct {
-				Content []claudeContentItem `json:"content"`
-			}{Content: []claudeContentItem{{ID: "a"}, {ID: "b"}}}}}},
+			repeatedContent(claudeContentItem{ID: "a"}, claudeContentItem{ID: "b"})},
 		{"empty array clears", `{"workspace_roots":["a"],"workspace_roots":[]}`, codexWorkspace{WorkspaceRoots: []string{}}},
 		{"null array clears", `{"workspace_roots":["a"],"workspace_roots":null}`, codexWorkspace{}},
 		{"null element", `{"workspace_roots":["a",null]}`, codexWorkspace{WorkspaceRoots: []string{"a", ""}}},
@@ -350,7 +347,6 @@ var generatedNames = sync.OnceValue(func() []string {
 func (g recordGenerator) name() string {
 	names := generatedNames()
 	name := names[g.IntN(len(names))]
-	// The containers that reach the nested decoders come up often enough to nest.
 	if g.IntN(3) == 0 {
 		name = g.pick("message", "content", "item", "result", "output", "payload")
 	}

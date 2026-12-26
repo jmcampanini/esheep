@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 )
 
@@ -379,10 +380,7 @@ func coworkShapes() []recordShape {
 }
 
 func recordShapes() []recordShape {
-	shapes := append([]recordShape{}, claudeShapes...)
-	shapes = append(shapes, coworkShapes()...)
-	shapes = append(shapes, codexShapes...)
-	return append(shapes, piShapes...)
+	return slices.Concat(claudeShapes, coworkShapes(), codexShapes, piShapes)
 }
 
 type syntheticRecord struct {
