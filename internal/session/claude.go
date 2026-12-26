@@ -193,13 +193,17 @@ func claudeUserEvents(envelope *claudeEnvelope, base event, calls claudeCalls, v
 	if envelope.IsMeta {
 		userTexts = claudeOwnTextBlocks(envelope.CommandTextBlocks, items)
 	}
+	var origin *EventOrigin
 	for _, item := range items {
 		switch item.Type.String() {
 		case "text":
 			userTexts--
 			if userTexts >= 0 && !item.Text.empty() {
+				if origin == nil {
+					origin = new(envelope.eventOrigin())
+				}
 				e := base
-				e.origin, e.role, e.recorded = envelope.eventOrigin(), RoleUser, item.Text
+				e.origin, e.role, e.recorded = *origin, RoleUser, item.Text
 				if !visit(e) {
 					return false
 				}
