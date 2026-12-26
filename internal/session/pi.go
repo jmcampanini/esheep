@@ -27,16 +27,18 @@ func (piAdapter) discover(root string, _ bool) ([]transcript, []Diagnostic) {
 // piMetaLimit bounds the title prescan; session_info records land early.
 const piMetaLimit = 512
 
+type piMetaRecord struct {
+	Cwd       string `json:"cwd"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Timestamp string `json:"timestamp"`
+	Type      string `json:"type"`
+}
+
 func (piAdapter) meta(t transcript, ids idFilter) describedSession {
 	entry := Session{Harness: HarnessPi, ModifiedAt: t.modTime, Origin: transcriptOrigin(t.subagent), Path: t.path, Subagent: t.subagent}
 	err := forEachLine(t.path, func(line int, data []byte) bool {
-		var record struct {
-			Cwd       string `json:"cwd"`
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			Timestamp string `json:"timestamp"`
-			Type      string `json:"type"`
-		}
+		var record piMetaRecord
 		if decodeRecord(data, &record) != nil {
 			return line < piMetaLimit
 		}
@@ -61,14 +63,16 @@ func (piAdapter) meta(t transcript, ids idFilter) describedSession {
 	return describedSession{eligible: ids.matches(entry.ID), session: entry}
 }
 
+type piEnvelope struct {
+	Message   messageField[piMessage] `json:"message"`
+	Timestamp string                  `json:"timestamp"`
+	Type      string                  `json:"type"`
+}
+
 func (piAdapter) scan(path string, visit func(event) bool) (int, error) {
 	malformed := 0
 	err := forEachLine(path, func(line int, data []byte) bool {
-		var envelope struct {
-			Message   messageField[piMessage] `json:"message"`
-			Timestamp string                  `json:"timestamp"`
-			Type      string                  `json:"type"`
-		}
+		var envelope piEnvelope
 		if decodeRecord(data, &envelope) != nil {
 			malformed++
 			return true

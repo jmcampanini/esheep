@@ -38,6 +38,13 @@ const claudeMetaLimit = 512
 // sits near the end of the file.
 const claudeTitleTail = 64 * 1024
 
+type claudeMetaRecord struct {
+	AiTitle     string `json:"aiTitle"`
+	CustomTitle string `json:"customTitle"`
+	Cwd         string `json:"cwd"`
+	Timestamp   string `json:"timestamp"`
+}
+
 func (claudeAdapter) meta(t transcript, ids idFilter) describedSession {
 	entry := Session{
 		Harness:    HarnessClaude,
@@ -53,12 +60,7 @@ func (claudeAdapter) meta(t transcript, ids idFilter) describedSession {
 
 	var aiTitle string
 	err := forEachLine(t.path, func(line int, data []byte) bool {
-		var record struct {
-			AiTitle     string `json:"aiTitle"`
-			CustomTitle string `json:"customTitle"`
-			Cwd         string `json:"cwd"`
-			Timestamp   string `json:"timestamp"`
-		}
+		var record claudeMetaRecord
 		if decodeRecord(data, &record) != nil {
 			return line < claudeMetaLimit
 		}
@@ -148,15 +150,17 @@ type claudeMessage struct {
 	Content textOrBlocks[claudeContentItem] `json:"content"`
 }
 
+type claudeRepeatedContent struct {
+	Message messageField[struct {
+		Content []claudeContentItem `json:"content"`
+	}] `json:"message"`
+}
+
 func (m *claudeMessage) assistantItems(data []byte) []claudeContentItem {
 	if m.Content.occurrences <= 1 {
 		return m.Content.blocks
 	}
-	var envelope struct {
-		Message messageField[struct {
-			Content []claudeContentItem `json:"content"`
-		}] `json:"message"`
-	}
+	var envelope claudeRepeatedContent
 	if decodeRecord(data, &envelope) != nil {
 		return nil
 	}

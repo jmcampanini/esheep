@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -184,41 +182,29 @@ func walkJSONLTranscripts(root string, rules walkRules) ([]transcript, []Diagnos
 	return transcripts, diagnostics
 }
 
-// decodeRecord keeps v1 field matching and merging but validates while decoding.
-// On error the caller must discard the partially decoded value.
-func decodeRecord(data []byte, dst any) error {
-	return jsonv2.Unmarshal(data, dst, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
-}
-
-// A mistyped message or block invalidates just its enclosing object or
-// array. Finish that value so syntax errors still reach the record decoder.
-func decodeNested[T any](dec *jsontext.Decoder, kind jsontext.Kind, dst *T) error {
+// A mistyped message or block invalidates just its enclosing object or array.
+// Skip that value from its start so syntax errors still fail the record.
+func decodeNested[T any](d *recordDecoder, i int, open byte, dst *T) (int, error) {
 	var zero T
 	*dst = zero
-	if dec.PeekKind() != kind {
-		return dec.SkipValue()
+	if d.peek(i) != open {
+		return d.skip(i)
 	}
-	depth := dec.StackDepth()
-	if err := jsonv2.UnmarshalDecode(dec, dst); err != nil {
-		if _, ok := errors.AsType[*jsonv2.SemanticError](err); !ok {
-			return err
-		}
-		*dst = zero
-		for dec.StackDepth() > depth {
-			if _, err := dec.ReadToken(); err != nil {
-				return err
-			}
-		}
+	depth := d.depth
+	end, err := d.decode(i, dst)
+	if errors.Is(err, errMistypedJSON) {
+		*dst, d.depth = zero, depth
+		return d.skip(i)
 	}
-	return nil
+	return end, err
 }
 
 type messageField[T any] struct {
 	value T
 }
 
-func (m *messageField[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return decodeNested(dec, '{', &m.value)
+func (m *messageField[T]) decodeValue(d *recordDecoder, i int) (int, error) {
+	return decodeNested(d, i, '{', &m.value)
 }
 
 type textOrBlocks[T any] struct {
@@ -227,12 +213,14 @@ type textOrBlocks[T any] struct {
 	blocks      []T
 }
 
-func (c *textOrBlocks[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+func (c *textOrBlocks[T]) decodeValue(d *recordDecoder, i int) (int, error) {
 	*c = textOrBlocks[T]{occurrences: c.occurrences + 1}
-	if dec.PeekKind() == '"' {
-		return jsonv2.UnmarshalDecode(dec, &c.text)
+	if d.peek(i) == '"' {
+		var err error
+		c.text, i, err = d.text(i)
+		return i, err
 	}
-	return decodeNested(dec, '[', &c.blocks)
+	return decodeNested(d, i, '[', &c.blocks)
 }
 
 type textBlock struct {
