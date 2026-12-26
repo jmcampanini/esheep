@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -40,20 +41,22 @@ func addFlagGroups(command *cobra.Command, topics []string, groups ...*pflag.Fla
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(&usage, "  %s help %-10s  %s\n", command.Root().Name(), name, topic.Short)
+			fmt.Fprintf(&usage, "  %s help %s\t%s\n", command.Root().Name(), name, topic.Short)
 		}
-		_, err := fmt.Fprint(command.OutOrStderr(), usage.String())
-		return err
+		aligned := tabwriter.NewWriter(command.OutOrStderr(), 0, 0, 2, ' ', 0)
+		if _, err := fmt.Fprint(aligned, usage.String()); err != nil {
+			return err
+		}
+		return aligned.Flush()
 	})
 }
 
-// compactFlagUsages renders one line for each flag of group. It leaves out
-// the shorthand column and the [=true|false] suffix of pflag's own listing,
-// which would push flags out of the opening bytes of a command's help.
+// compactFlagUsages renders one line for each flag of group, with a tab before
+// its description for a tabwriter to align. It leaves out the shorthand column
+// and the [=true|false] suffix of pflag's own listing, which would push flags
+// out of the opening bytes of a command's help.
 func compactFlagUsages(group *pflag.FlagSet) string {
-	type entry struct{ label, usage string }
-	var entries []entry
-	width := 0
+	var lines strings.Builder
 	group.VisitAll(func(flag *pflag.Flag) {
 		label := "--" + flag.Name
 		if flag.Shorthand != "" {
@@ -68,13 +71,7 @@ func compactFlagUsages(group *pflag.FlagSet) string {
 		default:
 			usage += fmt.Sprintf(" (default %s)", flag.DefValue)
 		}
-		entries = append(entries, entry{label: label, usage: usage})
-		width = max(width, len(label))
+		fmt.Fprintf(&lines, "  %s\t%s\n", label, usage)
 	})
-
-	var lines strings.Builder
-	for _, entry := range entries {
-		fmt.Fprintf(&lines, "  %-*s  %s\n", width, entry.label, entry.usage)
-	}
 	return lines.String()
 }
