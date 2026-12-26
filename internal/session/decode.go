@@ -2,92 +2,43 @@ package session
 
 import (
 	"bytes"
-	"encoding/binary"
 	"encoding/json"
-	"encoding/json/jsontext"
-	"errors"
 	"fmt"
-	"math/bits"
 	"reflect"
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
-var (
-	errMalformedJSON = errors.New("malformed JSON")
-	errMistypedJSON  = errors.New("JSON value does not fit its destination")
-)
-
-// decodeRecord decodes one JSON value into the struct dst points to. It agrees
-// with encoding/json/v2 under v1 options on which records fail and on every
-// decoded value, so it matches field names case-insensitively, merges repeated
-// members, and replaces invalid UTF-8. Two things differ. json.RawMessage
-// fields alias data, so they are valid only as long as data is, and errors
-// carry no position. On error the caller must discard the partially decoded
-// value.
-func decodeRecord(data []byte, dst any) error {
-	d := recordDecoders.Get().(*recordDecoder)
-	d.data, d.depth = data, 0
-	i, err := d.decode(skipSpace(data, 0), dst)
-	d.data = nil
-	recordDecoders.Put(d)
-	if err != nil {
-		return err
+// decode stores the value in what dst points to and reports whether it fits.
+// On failure the caller must discard the partially decoded value. An absent
+// value fits nothing.
+//
+// It agrees with encoding/json/v2 under v1 options on which values fit and on
+// what they decode to, so it matches field names case-insensitively, merges
+// repeated members, and replaces invalid UTF-8. A jsonText or jsonValue field
+// only refers to its value, and decodes like a string or json.RawMessage field
+// once it is read. json.RawMessage fields alias the record.
+func (v jsonValue) decode(dst any) bool {
+	if !v.present() {
+		return false
 	}
-	if skipSpace(data, i) != len(data) {
-		return errMalformedJSON
+	target := reflect.ValueOf(dst).Elem()
+	return decoderFor(target.Type())(v.index, v.at, target)
+}
+
+// decodeNested returns the zero T for a value that does not fit T. A mistyped
+// message or block invalidates just its enclosing object or array.
+func decodeNested[T any](v jsonValue) T {
+	var nested, zero T
+	if !v.decode(&nested) {
+		return zero
 	}
-	return nil
+	return nested
 }
 
-var recordDecoders = sync.Pool{New: func() any { return new(recordDecoder) }}
-
-// recordDecoder holds the state of one decodeRecord call and the buffers that
-// calls reuse. Offsets index data. An offset passed to a decoding method is
-// that of a value, or len(data), never that of leading whitespace.
-type recordDecoder struct {
-	data    []byte
-	depth   int
-	recent  [256]string
-	scratch []byte
-}
-
-func (d *recordDecoder) decode(i int, dst any) (int, error) {
-	v := reflect.ValueOf(dst).Elem()
-	return decoderFor(v.Type())(d, i, v)
-}
-
-func (d *recordDecoder) peek(i int) byte {
-	if i < len(d.data) {
-		return d.data[i]
-	}
-	return 0
-}
-
-func (d *recordDecoder) skip(i int) (int, error) {
-	if i = skipValue(d.data, i, d.depth); i < 0 {
-		return 0, errMalformedJSON
-	}
-	return i, nil
-}
-
-func (d *recordDecoder) null(i int) (int, error) {
-	if !hasLiteral(d.data, i, "null") {
-		return 0, errMalformedJSON
-	}
-	return i + len("null"), nil
-}
-
-// A valueDecoder decodes the value at offset i into v and returns the offset
-// after it. It may report errMistypedJSON before it has validated the value.
-type valueDecoder func(d *recordDecoder, i int, v reflect.Value) (int, error)
-
-// A nestedDecoder is a destination that decodes itself.
-type nestedDecoder interface {
-	decodeValue(d *recordDecoder, i int) (int, error)
-}
+// A valueDecoder decodes the value at a node into v and reports whether it fits.
+type valueDecoder func(x *jsonIndex, at int, v reflect.Value) bool
 
 var valueDecoders sync.Map
 
@@ -100,17 +51,15 @@ func decoderFor(t reflect.Type) valueDecoder {
 }
 
 func newValueDecoder(t reflect.Type) valueDecoder {
-	switch {
-	case reflect.PointerTo(t).Implements(reflect.TypeFor[nestedDecoder]()):
-		return func(d *recordDecoder, i int, v reflect.Value) (int, error) {
-			return v.Addr().Interface().(nestedDecoder).decodeValue(d, i)
-		}
-	case t == reflect.TypeFor[json.RawMessage]():
+	switch t {
+	case reflect.TypeFor[json.RawMessage]():
 		return decodeRaw
+	case reflect.TypeFor[jsonText]():
+		return decodeText
+	case reflect.TypeFor[jsonValue]():
+		return decodeValue
 	}
 	switch t.Kind() {
-	case reflect.String:
-		return decodeString
 	case reflect.Bool:
 		return decodeBool
 	case reflect.Int64:
@@ -125,68 +74,63 @@ func newValueDecoder(t reflect.Type) valueDecoder {
 	panic(fmt.Sprintf("cannot decode a transcript value into %v", t))
 }
 
-func decodeRaw(d *recordDecoder, i int, v reflect.Value) (int, error) {
-	end, err := d.skip(i)
-	if err != nil {
-		return 0, err
-	}
-	v.SetBytes(d.data[i:end:end])
-	return end, nil
+func decodeRaw(x *jsonIndex, at int, v reflect.Value) bool {
+	v.SetBytes(x.raw(at))
+	return true
 }
 
-func decodeString(d *recordDecoder, i int, v reflect.Value) (int, error) {
-	switch d.peek(i) {
+func decodeText(x *jsonIndex, at int, v reflect.Value) bool {
+	switch x.kind(at) {
 	case '"':
-		text, end, err := d.text(i)
-		v.SetString(text)
-		return end, err
+		*v.Addr().Interface().(*jsonText) = jsonText{index: x, at: at}
+		return true
 	case 'n':
-		return d.null(i)
+		return true
 	}
-	return 0, errMistypedJSON
+	return false
 }
 
-func decodeBool(d *recordDecoder, i int, v reflect.Value) (int, error) {
-	switch {
-	case hasLiteral(d.data, i, "true"):
+func decodeValue(x *jsonIndex, at int, v reflect.Value) bool {
+	*v.Addr().Interface().(*jsonValue) = jsonValue{index: x, at: at}
+	return true
+}
+
+func decodeBool(x *jsonIndex, at int, v reflect.Value) bool {
+	switch x.kind(at) {
+	case 't':
 		v.SetBool(true)
-		return i + len("true"), nil
-	case hasLiteral(d.data, i, "false"):
+	case 'f':
 		v.SetBool(false)
-		return i + len("false"), nil
-	case hasLiteral(d.data, i, "null"):
-		return i + len("null"), nil
+	case 'n':
+	default:
+		return false
 	}
-	return 0, errMistypedJSON
+	return true
 }
 
-func decodeInt64(d *recordDecoder, i int, v reflect.Value) (int, error) {
-	if d.peek(i) == 'n' {
-		return d.null(i)
+func decodeInt64(x *jsonIndex, at int, v reflect.Value) bool {
+	if x.kind(at) == 'n' {
+		return true
 	}
-	end := skipNumber(d.data, i)
-	if end < 0 {
-		return 0, errMistypedJSON
-	}
-	number, err := strconv.ParseInt(string(d.data[i:end]), 10, 64)
+	number, err := strconv.ParseInt(string(x.raw(at)), 10, 64)
 	if err != nil {
-		return 0, errMistypedJSON
+		return false
 	}
 	v.SetInt(number)
-	return end, nil
+	return true
 }
 
 func pointerDecoder(elem reflect.Type) valueDecoder {
 	decode := decoderFor(elem)
-	return func(d *recordDecoder, i int, v reflect.Value) (int, error) {
-		if d.peek(i) == 'n' {
+	return func(x *jsonIndex, at int, v reflect.Value) bool {
+		if x.kind(at) == 'n' {
 			v.SetZero()
-			return d.null(i)
+			return true
 		}
 		if v.IsNil() {
 			v.Set(reflect.New(elem))
 		}
-		return decode(d, i, v.Elem())
+		return decode(x, at, v.Elem())
 	}
 }
 
@@ -195,46 +139,33 @@ func pointerDecoder(elem reflect.Type) valueDecoder {
 func sliceDecoder(t reflect.Type) valueDecoder {
 	decode := decoderFor(t.Elem())
 	empty := reflect.MakeSlice(t, 0, 0)
-	return func(d *recordDecoder, i int, v reflect.Value) (int, error) {
-		switch d.peek(i) {
+	return func(x *jsonIndex, at int, v reflect.Value) bool {
+		switch x.kind(at) {
 		case '[':
 		case 'n':
 			v.SetZero()
-			return d.null(i)
+			return true
 		default:
-			return 0, errMistypedJSON
+			return false
 		}
-		if d.depth == maxJSONDepth {
-			return 0, errMalformedJSON
-		}
-		i = skipSpace(d.data, i+1)
-		if d.peek(i) == ']' {
+		end := x.nodes[at].next
+		if at++; at == end {
 			v.Set(empty)
-			return i + 1, nil
+			return true
 		}
-		d.depth++
-		for length := 0; ; {
+		length := 0
+		for ; at < end; at = x.nodes[at].next {
 			if length == v.Len() {
 				v.Grow(1)
 				v.SetLen(v.Cap())
 			}
-			var err error
-			if i, err = decode(d, i, v.Index(length)); err != nil {
-				return 0, err
+			if !decode(x, at, v.Index(length)) {
+				return false
 			}
 			length++
-			i = skipSpace(d.data, i)
-			switch d.peek(i) {
-			case ',':
-				i = skipSpace(d.data, i+1)
-			case ']':
-				v.SetLen(length)
-				d.depth--
-				return i + 1, nil
-			default:
-				return 0, errMalformedJSON
-			}
 		}
+		v.SetLen(length)
+		return true
 	}
 }
 
@@ -295,105 +226,23 @@ func (s *structDecoder) field(name []byte, plain bool) *structField {
 	return nil
 }
 
-func (s *structDecoder) decode(d *recordDecoder, i int, v reflect.Value) (int, error) {
-	switch d.peek(i) {
+func (s *structDecoder) decode(x *jsonIndex, at int, v reflect.Value) bool {
+	switch x.kind(at) {
 	case '{':
 	case 'n':
-		return d.null(i)
+		return true
 	default:
-		return 0, errMistypedJSON
+		return false
 	}
-	if d.depth == maxJSONDepth {
-		return 0, errMalformedJSON
-	}
-	i = skipSpace(d.data, i+1)
-	if d.peek(i) == '}' {
-		return i + 1, nil
-	}
-	d.depth++
-	for {
-		if d.peek(i) != '"' {
-			return 0, errMalformedJSON
+	end := x.nodes[at].next
+	for name := at + 1; name < end; {
+		value := name + 1
+		plain := !x.nodes[name].escaped && !x.nodes[name].unicode
+		field := s.field(x.decodeString(name, &x.scratch), plain)
+		if field != nil && !field.decode(x, value, v.FieldByIndex(field.index)) {
+			return false
 		}
-		name, plain, end := d.unquote(i)
-		if end < 0 {
-			return 0, errMalformedJSON
-		}
-		i = skipSpace(d.data, end)
-		if d.peek(i) != ':' {
-			return 0, errMalformedJSON
-		}
-		i = skipSpace(d.data, i+1)
-		var err error
-		if field := s.field(name, plain); field == nil {
-			i, err = d.skip(i)
-		} else {
-			i, err = field.decode(d, i, v.FieldByIndex(field.index))
-		}
-		if err != nil {
-			return 0, err
-		}
-		i = skipSpace(d.data, i)
-		switch d.peek(i) {
-		case ',':
-			i = skipSpace(d.data, i+1)
-		case '}':
-			d.depth--
-			return i + 1, nil
-		default:
-			return 0, errMalformedJSON
-		}
+		name = x.nodes[value].next
 	}
-}
-
-// text returns the string at offset i. Short strings repeat across records, so
-// a repeat returns the copy made before.
-func (d *recordDecoder) text(i int) (string, int, error) {
-	content, _, end := d.unquote(i)
-	if end < 0 {
-		return "", 0, errMalformedJSON
-	}
-	const longest = 256
-	if len(content) < 2 || len(content) > longest {
-		return string(content), end, nil
-	}
-	recent := &d.recent[shortHash(content)]
-	if *recent != string(content) {
-		*recent = string(content)
-	}
-	return *recent, end, nil
-}
-
-// shortHash mixes the ends of text that is at least two bytes long.
-func shortHash(text []byte) uint8 {
-	var mix uint64
-	if len(text) >= 8 {
-		mix = binary.LittleEndian.Uint64(text) ^ bits.RotateLeft64(binary.LittleEndian.Uint64(text[len(text)-8:]), 31)
-	} else {
-		mix = uint64(binary.LittleEndian.Uint16(text)) | uint64(binary.LittleEndian.Uint16(text[len(text)-2:]))<<16
-	}
-	return uint8((mix + uint64(len(text))) * 0x9e3779b97f4a7c15 >> 56)
-}
-
-// unquote returns the decoded contents of the string at offset i and the
-// offset after it, which is negative when the string is malformed. The
-// contents are valid until the next call. A plain string is ASCII with no
-// escapes.
-func (d *recordDecoder) unquote(i int) (content []byte, plain bool, end int) {
-	end, escaped, unicode := scanString(d.data, i+1)
-	if end < 0 {
-		return nil, false, end
-	}
-	content = d.data[i+1 : end-1]
-	switch {
-	case unicode && !utf8.Valid(content):
-		d.scratch, _ = jsontext.AppendUnquote(d.scratch[:0], d.data[i:end])
-		return d.scratch, false, end
-	case escaped:
-		if len(d.scratch) < len(content) {
-			d.scratch = make([]byte, max(len(content), 2*len(d.scratch)))
-		}
-		return unescape(d.scratch[:len(content)], content), false, end
-	}
-	return content, !unicode, end
+	return true
 }

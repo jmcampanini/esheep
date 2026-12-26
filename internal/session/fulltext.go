@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -109,7 +108,7 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 
 	found := 0
 	needResults := false
-	replace := func(position int, again Hit, matched bool, text string) bool {
+	replace := func(position int, again Hit, matched bool, text []byte) bool {
 		hit := byPosition[position]
 		if !matched || again.Line != hit.Line {
 			return false
@@ -129,8 +128,8 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 			if byPosition[line] == nil {
 				return true
 			}
-			again, text, matched := matchRawLine(line, data, query)
-			return replace(line, again, matched, text)
+			again, matched := matchRawLine(line, data, query)
+			return replace(line, again, matched, data)
 		})
 	} else {
 		position := 0
@@ -139,8 +138,8 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 			if byPosition[position] == nil {
 				return true
 			}
-			again, matched := matchEvent(e, query)
-			return replace(position, again, matched, e.text)
+			again, matched := matchEvent(&e, query)
+			return replace(position, again, matched, e.text())
 		})
 	}
 	if err != nil {
@@ -152,22 +151,22 @@ func (m Match) hitsWithText(query SearchQuery, maxBytes int) ([]Hit, error) {
 	return hits, nil
 }
 
-// setText records the hit's text, keeping only a copy of its first maxBytes
-// bytes, cut back to a UTF-8 boundary, unless maxBytes is zero.
-func (h *Hit) setText(text string, maxBytes int) {
+// setText records a copy of the hit's text, only its first maxBytes bytes, cut
+// back to a UTF-8 boundary, unless maxBytes is zero.
+func (h *Hit) setText(text []byte, maxBytes int) {
 	h.Text, h.TextBytes, h.TextCut = capText(text, maxBytes)
 }
 
-// capText returns text whole when it fits maxBytes or maxBytes is zero.
-// Otherwise it returns a copy of the first maxBytes bytes, cut back to a UTF-8
-// boundary, with the size of the whole text and cut set.
-func capText(text string, maxBytes int) (kept string, wholeBytes int, cut bool) {
+// capText returns a copy of the whole text when it fits maxBytes or maxBytes is
+// zero. Otherwise it copies the first maxBytes bytes, cut back to a UTF-8
+// boundary, and returns the size of the whole text with cut set.
+func capText(text []byte, maxBytes int) (kept string, wholeBytes int, cut bool) {
 	if maxBytes == 0 || len(text) <= maxBytes {
-		return text, 0, false
+		return string(text), 0, false
 	}
 	end := maxBytes
 	for end > 0 && !utf8.RuneStart(text[end]) {
 		end--
 	}
-	return strings.Clone(text[:end]), len(text), true
+	return string(text[:end]), len(text), true
 }

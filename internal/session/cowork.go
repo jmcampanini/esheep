@@ -58,16 +58,16 @@ func (a coworkAdapter) meta(t transcript, ids idFilter) describedSession {
 	}
 
 	decoder := coworkDecoder{calls: make(map[string]claudeCalls)}
-	meta.err = forEachLine(t.path, func(line int, data []byte) bool {
+	meta.err = forEachRecord(t.path, func(line int, record jsonValue) bool {
 		var envelope coworkEnvelope
-		if decodeRecord(data, &envelope) != nil {
+		if !record.decode(&envelope) {
 			return true
 		}
 		base := envelope.event(line)
 		if meta.session.StartedAt.IsZero() {
 			meta.session.StartedAt = base.timestamp
 		}
-		decoder.decode(data, envelope, base, func(event) bool { meta.eligible = true; return false })
+		decoder.decode(&envelope, base, func(event) bool { meta.eligible = true; return false })
 		return !meta.eligible || meta.session.StartedAt.IsZero()
 	})
 	return meta
@@ -124,46 +124,47 @@ func readCoworkCompanion(path string, info os.FileInfo) ([]byte, error) {
 
 type coworkEnvelope struct {
 	claudeEnvelope
-	AuditTimestamp  string `json:"_audit_timestamp"`
-	IsSynthetic     bool   `json:"isSynthetic"`
-	ParentToolUseID string `json:"parent_tool_use_id"`
+	AuditTimestamp  jsonText `json:"_audit_timestamp"`
+	IsSynthetic     bool     `json:"isSynthetic"`
+	ParentToolUseID jsonText `json:"parent_tool_use_id"`
 }
 
-func (e coworkEnvelope) event(line int) event {
+func (e *coworkEnvelope) event(line int) event {
 	timestamp := parseTimestamp(e.Timestamp)
 	if timestamp.IsZero() {
 		timestamp = parseTimestamp(e.AuditTimestamp)
 	}
-	return event{line: line, parentCallID: e.ParentToolUseID, subagent: e.ParentToolUseID != "", timestamp: timestamp}
+	parent := e.ParentToolUseID.String()
+	return event{line: line, parentCallID: parent, subagent: parent != "", timestamp: timestamp}
 }
 
 type coworkDecoder struct {
 	calls map[string]claudeCalls
 }
 
-func (d *coworkDecoder) decode(data []byte, envelope coworkEnvelope, base event, visit func(event) bool) bool {
-	if envelope.Type != "user" && envelope.Type != "assistant" {
+func (d *coworkDecoder) decode(envelope *coworkEnvelope, base event, visit func(event) bool) bool {
+	if kind := envelope.Type.String(); kind != "user" && kind != "assistant" {
 		return true
 	}
-	calls := d.calls[envelope.ParentToolUseID]
+	calls := d.calls[base.parentCallID]
 	if calls == nil {
 		calls = make(claudeCalls)
-		d.calls[envelope.ParentToolUseID] = calls
+		d.calls[base.parentCallID] = calls
 	}
 	envelope.IsMeta = envelope.IsMeta || envelope.IsSynthetic
-	return envelope.events(data, base, calls, visit)
+	return envelope.events(base, calls, visit)
 }
 
 func (coworkAdapter) scan(path string, visit func(event) bool) (int, error) {
 	malformed := 0
 	decoder := coworkDecoder{calls: make(map[string]claudeCalls)}
-	err := forEachLine(path, func(line int, data []byte) bool {
+	err := forEachRecord(path, func(line int, record jsonValue) bool {
 		var envelope coworkEnvelope
-		if decodeRecord(data, &envelope) != nil {
+		if !record.decode(&envelope) {
 			malformed++
 			return true
 		}
-		return decoder.decode(data, envelope, envelope.event(line), visit)
+		return decoder.decode(&envelope, envelope.event(line), visit)
 	})
 	return malformed, err
 }

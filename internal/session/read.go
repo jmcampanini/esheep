@@ -181,7 +181,7 @@ func Read(ctx context.Context, roots Roots, query ReadQuery) (ReadReport, error)
 			withheld.otherRole = append(withheld.otherRole, lineRole{e.line, e.role})
 			return true
 		}
-		text, textBytes, textCut := capText(e.text, query.MaxEventBytes)
+		text, textBytes, textCut := capText(e.text(), query.MaxEventBytes)
 		events = append(events, Event{
 			CallID:         e.callID,
 			Error:          e.failed,

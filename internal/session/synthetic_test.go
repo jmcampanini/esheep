@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -25,17 +26,27 @@ type recordShape struct {
 	build func(g syntheticSource, size int) string
 }
 
+var errUnfit = errors.New("record does not fit its destination")
+
 func decodeAs[T any](data []byte) error {
+	index := recordIndexes.Get().(*jsonIndex)
+	defer recordIndexes.Put(index)
 	var record T
-	return decodeRecord(data, &record)
+	if !index.parse(data).decode(&record) {
+		return errUnfit
+	}
+	return nil
 }
 
 func decodeCodexAs[T any](data []byte) error {
+	index := recordIndexes.Get().(*jsonIndex)
+	defer recordIndexes.Put(index)
 	var envelope codexEnvelope
-	if err := decodeRecord(data, &envelope); err != nil {
-		return err
+	var payload T
+	if !index.parse(data).decode(&envelope) || !envelope.Payload.decode(&payload) {
+		return errUnfit
 	}
-	return decodeAs[T](envelope.Payload)
+	return nil
 }
 
 func quoteJSON(text string) string {
@@ -255,7 +266,7 @@ var claudeShapes = []recordShape{
 	{"claude", "mistyped_block", decodeAs[claudeEnvelope], 0, []int{3000}, func(g syntheticSource, size int) string {
 		return g.claudeUser(`[{"type":"text","text":`+g.prose(size-700)+`},{"type":7}]`, "")
 	}},
-	{"claude", "repeated_content", decodeAs[claudeRepeatedContent], 0, []int{3000}, func(g syntheticSource, size int) string {
+	{"claude", "repeated_content", decodeAs[claudeEnvelope], 0, []int{3000}, func(g syntheticSource, size int) string {
 		return `{"type":"assistant","message":{"content":[{"type":"text","text":` + g.prose(size/2) + `}],"content":[` + g.claudeToolUse(size/2+1050) + `]}}`
 	}},
 	{"claude", "large_result", decodeAs[claudeEnvelope], 0, []int{1 << 20}, syntheticSource.claudeToolResult},
@@ -383,23 +394,18 @@ func recordShapes() []recordShape {
 	return slices.Concat(claudeShapes, coworkShapes(), codexShapes, piShapes)
 }
 
-type syntheticRecord struct {
-	data   []byte
-	decode func(data []byte) error
-}
-
 // syntheticTranscript returns records that occur, vary in size, and follow each
 // other as they do in one harness's transcripts.
-func syntheticTranscript(harness string, seed uint64) []syntheticRecord {
+func syntheticTranscript(harness string, seed uint64) []string {
 	const recordsPerMille = 2
 	g := newSyntheticSource(seed)
-	var records []syntheticRecord
+	var records []string
 	for _, shape := range recordShapes() {
 		if shape.harness != harness {
 			continue
 		}
 		for range shape.perMille * recordsPerMille {
-			records = append(records, syntheticRecord{[]byte(shape.build(g, shape.drawSize(g))), shape.decode})
+			records = append(records, shape.build(g, shape.drawSize(g)))
 		}
 	}
 	g.Shuffle(len(records), func(i, j int) { records[i], records[j] = records[j], records[i] })

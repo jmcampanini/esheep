@@ -26,10 +26,10 @@ func TestNeedleRulesOutText(t *testing.T) {
 		{"v[12]-[ab]", "V2-B"},
 	} {
 		needle := newNeedle(regexp.MustCompile("(?i)" + test.pattern))
-		if start := needle.start(miss); start != -1 {
+		if start := needle.start([]byte(miss)); start != -1 {
 			t.Errorf("%q: start on a miss = %d, want -1", test.pattern, start)
 		}
-		if start := needle.start(miss + test.hit); start != len(miss)-1 {
+		if start := needle.start([]byte(miss + test.hit)); start != len(miss)-1 {
 			t.Errorf("%q: start on a late hit = %d, want %d, one character before it", test.pattern, start, len(miss)-1)
 		}
 	}
@@ -45,11 +45,11 @@ func TestNeedleLeavesPatternsToRegexp(t *testing.T) {
 
 func TestNeedleGivesUpOnLongNearMisses(t *testing.T) {
 	needle := newNeedle(regexp.MustCompile("(?i)sss"))
-	if start := needle.start(strings.Repeat("ss ", 1000)); start != -1 {
+	if start := needle.start([]byte(strings.Repeat("ss ", 1000))); start != -1 {
 		t.Errorf("start after short near misses = %d, want -1", start)
 	}
 	needle = newNeedle(regexp.MustCompile("(?i)" + strings.Repeat("s", 20)))
-	if start := needle.start(strings.Repeat(strings.Repeat("s", 19)+" ", 1000)); start != 0 {
+	if start := needle.start([]byte(strings.Repeat(strings.Repeat("s", 19)+" ", 1000))); start != 0 {
 		t.Errorf("start after long near misses = %d, want 0 to leave the text to the regexp", start)
 	}
 }
@@ -91,10 +91,9 @@ func TestNeedleAgreesWithRegexp(t *testing.T) {
 func checkNeedle(t *testing.T, needle *needle, pattern *regexp.Regexp, text string) {
 	t.Helper()
 	want := pattern.FindStringIndex(text)
-	for kind, got := range map[string][]int{"string": needle.findStringIndex(pattern, text), "bytes": needle.findIndex(pattern, []byte(text))} {
-		if (got == nil) != (want == nil) || !slices.Equal(got, want) {
-			t.Fatalf("pattern %q on %s %q: got %v, want %v", pattern, kind, text, got, want)
-		}
+	got := needle.findIndex(pattern, []byte(text))
+	if (got == nil) != (want == nil) || !slices.Equal(got, want) {
+		t.Fatalf("pattern %q on %q: got %v, want %v", pattern, text, got, want)
 	}
 }
 
@@ -117,7 +116,7 @@ func TestNeedleFindsTheFirstOfSeveralLiteralsAcrossWindows(t *testing.T) {
 		needle := newNeedle(pattern)
 		for before := searchWindow - 40; before < searchWindow+140; before++ {
 			text := strings.Repeat(".", before) + long + " zq"
-			if got, want := needle.findStringIndex(pattern, text), []int{before, before + len(long)}; !slices.Equal(got, want) {
+			if got, want := needle.findIndex(pattern, []byte(text)), []int{before, before + len(long)}; !slices.Equal(got, want) {
 				t.Fatalf("%q after %d bytes: got %v, want %v", source, before, got, want)
 			}
 		}

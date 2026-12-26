@@ -21,6 +21,7 @@ func TestSearchClassifiesEventsAndRecordedRelationships(t *testing.T) {
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"needle b result"},{"type":"tool_result","tool_use_id":"a","content":"needle a result","is_error":true}]}}`,
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"unnamed","input":{"command":"needle"}}]}}`,
 		`{"type":"user","message":{"content":[{"type":"tool_result","content":"needle missing ID"},{"type":"tool_result","tool_use_id":"orphan","content":"needle orphan"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"needle answer"}]}}`,
 	}
 	codex := []string{
 		`{"type":"event_msg","payload":{"type":"user_message","message":"needle command quoted"}}`,
@@ -31,6 +32,7 @@ func TestSearchClassifiesEventsAndRecordedRelationships(t *testing.T) {
 		`{"type":"response_item","payload":{"type":"function_call","name":"unnamed","arguments":"needle"}}`,
 		`{"type":"response_item","payload":{"type":"function_call_output","output":"needle missing ID"}}`,
 		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"orphan","output":"needle orphan"}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"needle answer"}]}}`,
 	}
 	pi := []string{
 		`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"needle command quoted"}]}}`,
@@ -40,6 +42,7 @@ func TestSearchClassifiesEventsAndRecordedRelationships(t *testing.T) {
 		`{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"unnamed","arguments":{"command":"needle"}}]}}`,
 		`{"type":"message","message":{"role":"toolResult","content":[{"text":"needle missing ID"}]}}`,
 		`{"type":"message","message":{"role":"toolResult","toolCallId":"orphan","content":[{"text":"needle orphan"}]}}`,
+		`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"needle answer"}]}}`,
 	}
 	for _, harness := range []Harness{HarnessClaude, HarnessClaudeCowork, HarnessCodex, HarnessChatGPTWork, HarnessPi} {
 		t.Run(string(harness), func(t *testing.T) {
@@ -68,17 +71,17 @@ func TestSearchClassifiesEventsAndRecordedRelationships(t *testing.T) {
 			before := sessionTreeSnapshot(t, root)
 
 			report := Search(context.Background(), roots, Filter{}, SearchQuery{Pattern: regexp.MustCompile("needle")})
-			if !report.Complete || len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != 8 {
-				t.Fatalf("Search() = %+v, want eight classified hits", report)
+			if !report.Complete || len(report.Sessions) != 1 || len(report.Sessions[0].Hits) != 9 {
+				t.Fatalf("Search() = %+v, want nine classified hits", report)
 			}
-			wantKinds := []EventKind{KindMessage, KindToolCall, KindToolCall, KindToolResult, KindToolResult, KindToolCall, KindToolResult, KindToolResult}
-			wantIDs := []string{"", "a", "b", "b", "a", "", "", "orphan"}
-			wantTools := []string{"", "shell", "read", "read", "shell", "unnamed", "", ""}
+			wantKinds := []EventKind{KindMessage, KindToolCall, KindToolCall, KindToolResult, KindToolResult, KindToolCall, KindToolResult, KindToolResult, KindMessage}
+			wantIDs := []string{"", "a", "b", "b", "a", "", "", "orphan", ""}
+			wantTools := []string{"", "shell", "read", "read", "shell", "unnamed", "", "", ""}
 			for i, hit := range report.Sessions[0].Hits {
 				wantOrigin := EventOriginTool
 				if i == 0 {
 					wantOrigin = EventOriginUnknown
-				} else if wantKinds[i] == KindToolCall {
+				} else if wantKinds[i] != KindToolResult {
 					wantOrigin = EventOriginAgent
 				}
 				if hit.Kind != wantKinds[i] || hit.CallID != wantIDs[i] || hit.Tool != wantTools[i] || hit.Origin.Kind != wantOrigin || hit.ParentCallID != "" {
