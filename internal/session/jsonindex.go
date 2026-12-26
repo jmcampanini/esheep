@@ -15,8 +15,11 @@ const maxJSONDepth = 10000
 // jsonIndex locates every value of one JSON text without decoding any of them,
 // and holds the buffers that decoding reuses.
 type jsonIndex struct {
-	data  []byte
-	nodes []jsonNode
+	data []byte
+	// chunks hold the first count nodes. A text with many values adds chunks,
+	// so indexing it never copies the nodes it already has.
+	chunks []*[nodeChunk]jsonNode
+	count  int
 	// spaced reports whether whitespace surrounds any token.
 	spaced bool
 
@@ -25,6 +28,12 @@ type jsonIndex struct {
 	scratch []byte
 	text    []byte
 }
+
+const (
+	nodeChunk = 1 << 10
+	// keptChunks is how many chunks an index keeps for the next text.
+	keptChunks = 16
+)
 
 // jsonNode is a value or a member name. The nodes inside a container follow
 // its own, and those of an object alternate between names and values.
@@ -42,11 +51,28 @@ type jsonNode struct {
 // result and all that is read from it are valid until the next parse and only
 // as long as data is.
 func (x *jsonIndex) parse(data []byte) jsonValue {
-	x.data, x.nodes, x.spaced = data, x.nodes[:0], false
+	x.data, x.count, x.spaced = data, 0, false
+	if len(x.chunks) > keptChunks {
+		clear(x.chunks[keptChunks:])
+		x.chunks = x.chunks[:keptChunks]
+	}
 	if i := x.addValue(x.skipSpace(0), 0); i < 0 || x.skipSpace(i) != len(data) {
 		return jsonValue{}
 	}
 	return jsonValue{index: x}
+}
+
+func (x *jsonIndex) node(at int) *jsonNode {
+	i := uint(at)
+	return &x.chunks[i/nodeChunk][i%nodeChunk]
+}
+
+func (x *jsonIndex) addNode(node jsonNode) {
+	if x.count == len(x.chunks)*nodeChunk {
+		x.chunks = append(x.chunks, new([nodeChunk]jsonNode))
+	}
+	*x.node(x.count) = node
+	x.count++
 }
 
 func (x *jsonIndex) skipSpace(i int) int {
@@ -65,7 +91,7 @@ func (x *jsonIndex) addValue(i, depth int) int {
 	if i >= len(x.data) {
 		return -1
 	}
-	at := len(x.nodes)
+	at := x.count
 	end := 0
 	switch x.data[i] {
 	case '"':
@@ -74,13 +100,14 @@ func (x *jsonIndex) addValue(i, depth int) int {
 		if depth == maxJSONDepth {
 			return -1
 		}
-		x.nodes = append(x.nodes, jsonNode{start: i})
+		x.addNode(jsonNode{start: i})
 		if x.data[i] == '{' {
 			end = x.addMembers(i+1, depth+1)
 		} else {
 			end = x.addElements(i+1, depth+1)
 		}
-		x.nodes[at].end, x.nodes[at].next = end, len(x.nodes)
+		container := x.node(at)
+		container.end, container.next = end, x.count
 		return end
 	case 't':
 		end = skipLiteral(x.data, i, "true")
@@ -91,13 +118,13 @@ func (x *jsonIndex) addValue(i, depth int) int {
 	default:
 		end = skipNumber(x.data, i)
 	}
-	x.nodes = append(x.nodes, jsonNode{start: i, end: end, next: at + 1})
+	x.addNode(jsonNode{start: i, end: end, next: at + 1})
 	return end
 }
 
 func (x *jsonIndex) addString(i int) int {
 	end, escaped, unicode := scanString(x.data, i+1)
-	x.nodes = append(x.nodes, jsonNode{start: i, end: end, next: len(x.nodes) + 1, escaped: escaped, unicode: unicode})
+	x.addNode(jsonNode{start: i, end: end, next: x.count + 1, escaped: escaped, unicode: unicode})
 	return end
 }
 
@@ -160,17 +187,17 @@ func (x *jsonIndex) addElements(i, depth int) int {
 }
 
 // kind returns the first byte of the value at a node.
-func (x *jsonIndex) kind(at int) byte { return x.data[x.nodes[at].start] }
+func (x *jsonIndex) kind(at int) byte { return x.data[x.node(at).start] }
 
 func (x *jsonIndex) raw(at int) []byte {
-	node := &x.nodes[at]
+	node := x.node(at)
 	return x.data[node.start:node.end:node.end]
 }
 
 // decodeString returns the decoded contents of the string at a node. They are
 // in buffer unless the record spells them out, and must not be modified.
 func (x *jsonIndex) decodeString(at int, buffer *[]byte) []byte {
-	node := &x.nodes[at]
+	node := x.node(at)
 	content := x.data[node.start+1 : node.end-1]
 	if !node.escaped && (!node.unicode || utf8.Valid(content)) {
 		return content
@@ -180,7 +207,7 @@ func (x *jsonIndex) decodeString(at int, buffer *[]byte) []byte {
 }
 
 func (x *jsonIndex) appendString(out []byte, at int) []byte {
-	node := &x.nodes[at]
+	node := x.node(at)
 	content := x.data[node.start+1 : node.end-1]
 	switch {
 	case node.unicode && !utf8.Valid(content):
@@ -216,8 +243,8 @@ func (v jsonValue) raw() []byte {
 // members visits the members of an object.
 func (v jsonValue) members() iter.Seq2[jsonText, jsonValue] {
 	return func(yield func(jsonText, jsonValue) bool) {
-		nodes := v.index.nodes
-		for name := v.at + 1; name < nodes[v.at].next; name = nodes[name+1].next {
+		end := v.index.node(v.at).next
+		for name := v.at + 1; name < end; name = v.index.node(name + 1).next {
 			if !yield(jsonText{index: v.index, at: name}, jsonValue{index: v.index, at: name + 1}) {
 				return
 			}
@@ -228,8 +255,8 @@ func (v jsonValue) members() iter.Seq2[jsonText, jsonValue] {
 // elements visits the elements of an array.
 func (v jsonValue) elements() iter.Seq[jsonValue] {
 	return func(yield func(jsonValue) bool) {
-		nodes := v.index.nodes
-		for at := v.at + 1; at < nodes[v.at].next; at = nodes[at].next {
+		end := v.index.node(v.at).next
+		for at := v.at + 1; at < end; at = v.index.node(at).next {
 			if !yield(jsonValue{index: v.index, at: at}) {
 				return
 			}

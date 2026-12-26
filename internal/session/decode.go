@@ -148,13 +148,13 @@ func sliceDecoder(t reflect.Type) valueDecoder {
 		default:
 			return false
 		}
-		end := x.nodes[at].next
+		end := x.node(at).next
 		if at++; at == end {
 			v.Set(empty)
 			return true
 		}
 		length := 0
-		for ; at < end; at = x.nodes[at].next {
+		for ; at < end; at = x.node(at).next {
 			if length == v.Len() {
 				v.Grow(1)
 				v.SetLen(v.Cap())
@@ -234,15 +234,15 @@ func (s *structDecoder) decode(x *jsonIndex, at int, v reflect.Value) bool {
 	default:
 		return false
 	}
-	end := x.nodes[at].next
+	end := x.node(at).next
 	for name := at + 1; name < end; {
 		value := name + 1
-		plain := !x.nodes[name].escaped && !x.nodes[name].unicode
+		plain := !x.node(name).escaped && !x.node(name).unicode
 		field := s.field(x.decodeString(name, &x.scratch), plain)
 		if field != nil && !field.decode(x, value, v.FieldByIndex(field.index)) {
 			return false
 		}
-		name = x.nodes[value].next
+		name = x.node(value).next
 	}
 	return true
 }

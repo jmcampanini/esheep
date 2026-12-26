@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -303,6 +304,33 @@ func TestDecodeRecordRejectsIntegersItCannotHold(t *testing.T) {
 			t.Errorf("decoded %s, want an error", number)
 		}
 		checkAgainstReference(t, data)
+	}
+}
+
+func TestIndexingManySmallValuesAllocatesInProportionToTheLine(t *testing.T) {
+	const values = 1 << 18
+	line := []byte("[" + strings.Repeat("0,", values-1) + "0]")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	array := new(jsonIndex).parse(line)
+	runtime.ReadMemStats(&after)
+
+	const mostPerByte = 24
+	if perByte := (after.TotalAlloc - before.TotalAlloc) / uint64(len(line)); perByte > mostPerByte {
+		t.Errorf("indexing allocated %d bytes per byte of the line, want at most %d", perByte, mostPerByte)
+	}
+	if !array.present() {
+		t.Fatal("the line did not parse")
+	}
+	found := 0
+	for element := range array.elements() {
+		if string(element.raw()) != "0" {
+			t.Fatalf("element %d = %s, want 0", found, element.raw())
+		}
+		found++
+	}
+	if found != values {
+		t.Errorf("found %d elements, want %d", found, values)
 	}
 }
 
