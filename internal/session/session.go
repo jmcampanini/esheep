@@ -373,7 +373,7 @@ type SearchQuery struct {
 	ScriptCalls         bool
 	Tool                string
 
-	prefixes *prefixFilter
+	needle *needle
 }
 
 // dateTimeForm is the date-time syntax ParseSince accepts, which is stricter
@@ -564,8 +564,8 @@ func qualifiesInPeriod(entry located, filter Filter) periodScan {
 func Search(ctx context.Context, roots Roots, filter Filter, query SearchQuery) SearchReport {
 	sessions, sources, diagnostics, complete, requested := collect(ctx, roots, filter, query.ScriptCalls)
 	report := SearchReport{Complete: complete, Diagnostics: diagnostics, Period: filter.period(), Sources: sources}
-	if !query.Raw && query.Pattern != nil {
-		query.prefixes = newPrefixFilter(query.Pattern)
+	if query.Pattern != nil {
+		query.needle = newNeedle(query.Pattern)
 	}
 
 	results := parallelMap(ctx, sessions, func(entry located) scanResult {
@@ -636,7 +636,7 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 		capture = nil
 	}
 	if query.Raw {
-		result.hits, result.err = scanRaw(entry.session.Path, query.Pattern, capture)
+		result.hits, result.err = scanRaw(entry.session.Path, query, capture)
 		return result
 	}
 	pending := make(pendingText)
@@ -678,10 +678,10 @@ func scanSession(entry located, filter Filter, query SearchQuery) scanResult {
 	return result
 }
 
-func scanRaw(path string, pattern *regexp.Regexp, capture *TextCapture) ([]Hit, error) {
+func scanRaw(path string, query SearchQuery, capture *TextCapture) ([]Hit, error) {
 	var hits []Hit
 	err := forEachLine(path, func(line int, data []byte) bool {
-		if hit, text, ok := matchRawLine(line, data, pattern); ok {
+		if hit, text, ok := matchRawLine(line, data, query); ok {
 			if capture != nil {
 				hit.setText(text, capture.MaxBytes)
 			}
@@ -692,8 +692,8 @@ func scanRaw(path string, pattern *regexp.Regexp, capture *TextCapture) ([]Hit, 
 	return hits, err
 }
 
-func matchRawLine(line int, data []byte, pattern *regexp.Regexp) (Hit, string, bool) {
-	loc := pattern.FindIndex(data)
+func matchRawLine(line int, data []byte, query SearchQuery) (Hit, string, bool) {
+	loc := query.needle.findIndex(query.Pattern, data)
 	if loc == nil {
 		return Hit{}, "", false
 	}
@@ -760,7 +760,7 @@ func (q SearchQuery) matchText(e event) (string, []int, bool) {
 	if len(q.Args) != 0 {
 		return "", nil, false
 	}
-	loc := q.prefixes.findIndex(q.Pattern, e.text)
+	loc := q.needle.findStringIndex(q.Pattern, e.text)
 	return e.text, loc, loc != nil
 }
 

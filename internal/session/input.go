@@ -185,7 +185,7 @@ func (m *inputMatcher) find(text string, value bool) {
 	if m.query.Pattern == nil || m.valueText || (m.loc != nil && !value) {
 		return
 	}
-	if loc := m.query.prefixes.findIndex(m.query.Pattern, text); loc != nil {
+	if loc := m.query.needle.findStringIndex(m.query.Pattern, text); loc != nil {
 		m.loc, m.text, m.valueText = loc, text, value
 	}
 }
