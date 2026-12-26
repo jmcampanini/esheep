@@ -144,10 +144,8 @@ func (s *sweep) next(from int) int {
 	first := len(s.text)
 	for i, place := range s.places {
 		if place < from {
-			found := s.needle.targets[i].find(s.text[from:])
-			if found < 0 {
-				place = len(s.text)
-			} else {
+			place = len(s.text)
+			if found := s.needle.targets[i].find(s.text[from:]); found >= 0 {
 				place = from + found
 			}
 			s.places[i] = place
