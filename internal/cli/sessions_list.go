@@ -17,10 +17,11 @@ func newSessionsListCommand(load configLoader, operations commandOperations) *co
 		Use:   "list",
 		Short: "List historical sessions, most recent first",
 		Long: `List historical sessions under the configured session roots, most recently
-started first, with the ID that 'sessions read' takes and the canonical path
-of each transcript. The original file can be read there directly; esheep only
-reads transcripts and never changes one. Subagent sessions are left out unless
---subagents is set.`,
+started first, with the ID that 'sessions read' takes. A session that shares
+its ID with another also gets its transcript path, for 'sessions read --path'.
+--json gives the path of every session. The file can be read there directly;
+esheep only reads transcripts and never changes one. Subagent sessions are
+left out unless --subagents is set.`,
 		Example: `  esheep sessions list --since 7d --limit 20
   esheep sessions list --since 2026-01-02T09:00:00Z --until 2026-01-02T17:30:00Z
   esheep sessions list --project my-app --harness claude,codex --json

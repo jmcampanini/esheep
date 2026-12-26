@@ -790,8 +790,8 @@ func TestWorkCommandsUseSharedHomeOverridesAndLabelOutput(t *testing.T) {
 						t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 					}
 					if !test.json {
-						if !strings.Contains(stdout, "chatgpt-work") || !strings.Contains(stdout, path) || !strings.Contains(stdout, "archived") || !strings.Contains(stdout, "Plan the migration") {
-							t.Errorf("stdout = %q, want Work label, indexed title, and canonical path", stdout)
+						if !strings.Contains(stdout, "chatgpt-work") || !strings.Contains(stdout, "archived") || !strings.Contains(stdout, "Plan the migration") {
+							t.Errorf("stdout = %q, want Work label, archive state, and indexed title", stdout)
 						}
 						return
 					}

@@ -120,8 +120,28 @@ func withUnseenUnknown(ids []RequestedID) []RequestedID {
 	return ids
 }
 
-// carriesID reports whether id names the session exactly. A Cowork session
-// also carries its ID's local_ component.
+// carriesID reports whether id names the session exactly.
 func (s Session) carriesID(id string) bool {
-	return s.ID == id || (s.Harness == HarnessClaudeCowork && path.Base(s.ID) == id)
+	return slices.Contains(s.names(), id)
+}
+
+// names returns the session's ID and, for a Cowork session, also the ID's
+// local_ component.
+func (s Session) names() []string {
+	if s.Harness == HarnessClaudeCowork {
+		return slices.Compact([]string{s.ID, path.Base(s.ID)})
+	}
+	return []string{s.ID}
+}
+
+// SharedIDs holds the names that several sessions of a scan carry, whether or
+// not its filters selected them. Reading a session by one of them takes its
+// path too. A transcript the scan skipped before reading its ID is not
+// counted.
+type SharedIDs map[string]struct{}
+
+// Has reports whether id is shared.
+func (ids SharedIDs) Has(id string) bool {
+	_, shared := ids[id]
+	return shared
 }

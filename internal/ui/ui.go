@@ -20,8 +20,10 @@ import (
 )
 
 // WriteSessionList writes a human session inventory table, after a line
-// counting the sessions a limit left out, if any. After the table come a line
-// for each requested ID and the matched and searched counts.
+// counting the sessions a limit left out, if any. Only when a listed session
+// shares its ID does the table have a path column, filled in for such
+// sessions. After the table come a line for each requested ID and the matched
+// and searched counts.
 func WriteSessionList(writer io.Writer, report session.ListReport, color bool) error {
 	if report.OmittedSessions > 0 {
 		if _, err := fmt.Fprintf(writer, "Showing %d of %d sessions; %d omitted by --limit.\n",
@@ -29,10 +31,14 @@ func WriteSessionList(writer io.Writer, report session.ListReport, color bool) e
 			return err
 		}
 	}
-	headers := []string{"HARNESS", "ID", "STARTED", "ARCHIVE STATE", "ORIGIN", "PROJECTS", "TITLE", "PATH"}
+	headers := []string{"HARNESS", "ID", "STARTED", "ARCHIVE STATE", "ORIGIN", "PROJECTS", "TITLE"}
+	showPaths := slices.ContainsFunc(report.Sessions, func(entry session.Session) bool { return report.SharedIDs.Has(entry.ID) })
+	if showPaths {
+		headers = append(headers, "PATH")
+	}
 	rows := make([][]string, 0, len(report.Sessions))
 	for _, entry := range report.Sessions {
-		rows = append(rows, []string{
+		row := []string{
 			string(entry.Harness),
 			dashIfEmpty(clean(entry.ID)),
 			sessionTime(entry),
@@ -40,8 +46,15 @@ func WriteSessionList(writer io.Writer, report session.ListReport, color bool) e
 			formatOrigin(string(entry.Origin.Kind), entry.Origin.Evidence),
 			dashIfEmpty(clean(strings.Join(entry.Projects, ", "))),
 			dashIfEmpty(clean(entry.Title)),
-			clean(entry.Path),
-		})
+		}
+		if showPaths {
+			path := ""
+			if report.SharedIDs.Has(entry.ID) {
+				path = clean(entry.Path)
+			}
+			row = append(row, dashIfEmpty(path))
+		}
+		rows = append(rows, row)
 	}
 	if err := writeTable(writer, headers, rows, color); err != nil {
 		return err

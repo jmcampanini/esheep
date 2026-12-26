@@ -25,8 +25,9 @@ Cowork accepts its full scoped ID or its local_<id> component.
 
 --path selects one of several transcripts that carry the --id value. It must
 equal the "path" of one of them character for character, as 'sessions list'
-and 'sessions search' report it. Take a path with repeated spaces or control
-characters from --json, because text output changes those. --path only chooses
+and 'sessions search' report it with --json. Their text output shows the path
+of a session that shares its ID, as 'esheep help output' describes, but
+changes repeated spaces and control characters. --path only chooses
 among the transcripts discovered under the configured session roots. It is
 never opened or looked up as a file, so a relative path, another spelling of
 the same file, a file outside those roots, and a transcript with another ID

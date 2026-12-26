@@ -66,6 +66,10 @@ func TestIDFilterPreservesMatchingSessions(t *testing.T) {
 		!allHits.Complete || len(allHits.Diagnostics) != 0 || len(allHits.Sessions) != len(paths) {
 		t.Fatalf("fixture inventory = %+v, search = %+v", all, allHits)
 	}
+	wantShared := SharedIDs{"Shared": {}, "local_Shared": {}}
+	if !reflect.DeepEqual(all.SharedIDs, wantShared) || !reflect.DeepEqual(allHits.SharedIDs, wantShared) {
+		t.Errorf("shared IDs = %v in List and %v in Search, want %v", all.SharedIDs, allHits.SharedIDs, wantShared)
+	}
 
 	for _, test := range []struct {
 		filter    Filter

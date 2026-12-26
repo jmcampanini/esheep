@@ -5,8 +5,8 @@ import "github.com/spf13/cobra"
 func newOutputTopic() *cobra.Command {
 	return newHelpTopic("output", "Text and JSON reports, streams, and color", `This topic covers the streams, color, and JSON conventions of 'sessions list',
 'sessions search', and 'sessions read', then the session object, the list
-report, the search report, hit fields, and the outcomes of requested IDs.
-'esheep help read' describes the report of 'sessions read'.
+report, the search report, hit fields, shared IDs, and the outcomes of
+requested IDs. 'esheep help read' describes the report of 'sessions read'.
 
 Streams
 
@@ -50,8 +50,10 @@ List report
 
 In text output each row carries the harness, session ID, recorded start time
 (or file modification time when unavailable), archive state, origin, project
-directories, title where one is recorded, and the canonical transcript path.
-Best-effort fields a grammar does not record appear as -.
+directories, and title where one is recorded. Best-effort fields a grammar
+does not record appear as -. When a listed session shares its ID, a last
+column holds the canonical transcript path of each such session, and - for the
+others. 'Shared IDs' below says when that is.
 
 --limit N keeps the N most recent sessions that pass every filter, and N must
 be at least 1. Without it list returns all of them. When it leaves sessions
@@ -125,6 +127,18 @@ request, false for known ordinary arguments, and null when unknown.
 Neither a request nor a failure establishes execution or approval.
 Text output shows sandbox= and escalation_requested= with unknown for
 missing evidence. It also shows policy= when a policy was recorded.
+
+Shared IDs
+
+Several transcripts can carry one session ID, and 'sessions read' then needs
+--path as well. List text output shows the path of a session whose ID the scan
+found on another session too, even when a filter or --limit left the other one
+out. It omits every other path, which --json and 'sessions read' give. A scan
+does not read the IDs of transcripts that --since skips by modification time,
+that --harness or --archive-state leaves out by location, or that are stored
+as subagents while --subagents is off, so an ID shared only with one of those
+appears without a path. 'sessions read' looks among all of them and never
+picks one: it fails and lists their paths.
 
 Requested IDs
 

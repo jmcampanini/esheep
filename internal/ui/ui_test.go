@@ -256,7 +256,7 @@ func TestListTextAccountsForRequestedIDsAfterTheTable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "/claude/loud.jsonl\n\n" + requestedIDLines("passed every filter", "has no event in the period") + "Matched 1 of 3 searched sessions.\n"
+	want := "  -\n\n" + requestedIDLines("passed every filter", "has no event in the period") + "Matched 1 of 3 searched sessions.\n"
 	if !strings.HasSuffix(output.String(), want) {
 		t.Errorf("output =\n%s\nwant it to end\n%s", output.String(), want)
 	}
@@ -270,7 +270,7 @@ func TestEmptyListTextReportsWhatItCovered(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := " HARNESS  ID  STARTED  ARCHIVE STATE  ORIGIN  PROJECTS  TITLE  PATH\n\nMatched 0 of 0 searched sessions.\n"; output.String() != want {
+	if want := " HARNESS  ID  STARTED  ARCHIVE STATE  ORIGIN  PROJECTS  TITLE\n\nMatched 0 of 0 searched sessions.\n"; output.String() != want {
 		t.Errorf("output = %q, want %q", output.String(), want)
 	}
 }
@@ -345,7 +345,7 @@ func TestWriteSessionListRendersPlaceholdersAndTimes(t *testing.T) {
 	if err := WriteSessionList(&output, report, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"HARNESS", "2026-08-20 10:00", "Debug permissions", "2026-08-25 09:30", "/roots/codex/rollout-def.jsonl"} {
+	for _, want := range []string{"HARNESS", "2026-08-20 10:00", "Debug permissions", "2026-08-25 09:30"} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("output missing %q:\n%s", want, output.String())
 		}
@@ -361,6 +361,41 @@ func TestWriteSessionListRendersPlaceholdersAndTimes(t *testing.T) {
 	}
 	if fields := strings.Fields(codexRow); len(fields) < 2 || fields[1] != "header-def" {
 		t.Errorf("codex row = %q, want the session ID from its header", codexRow)
+	}
+}
+
+func TestListTextShowsPathsOnlyForSharedIDs(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 8, 20, 10, 0, 0, 0, time.Local)
+	unknown := session.Origin{Kind: session.OriginUnknown}
+	shared := session.Session{Harness: session.HarnessPi, ID: "twin", Origin: unknown, Path: "/pi/twin.jsonl", StartedAt: at, Title: "One"}
+	alone := session.Session{Harness: session.HarnessPi, ID: "solo", Origin: unknown, Path: "/pi/solo.jsonl", StartedAt: at, Title: "Two"}
+	const count = "\nMatched 0 of 0 searched sessions.\n"
+	for _, test := range []struct {
+		name     string
+		sessions []session.Session
+		want     string
+	}{
+		{name: "a listed session shares its ID", sessions: []session.Session{shared, alone}, want: "" +
+			" HARNESS  ID    STARTED           ARCHIVE STATE  ORIGIN   PROJECTS  TITLE  PATH\n" +
+			" pi       twin  2026-08-20 10:00  active         unknown  -         One    /pi/twin.jsonl\n" +
+			" pi       solo  2026-08-20 10:00  active         unknown  -         Two    -\n" + count},
+		{name: "only an unlisted session shares its ID", sessions: []session.Session{alone}, want: "" +
+			" HARNESS  ID    STARTED           ARCHIVE STATE  ORIGIN   PROJECTS  TITLE\n" +
+			" pi       solo  2026-08-20 10:00  active         unknown  -         Two\n" + count},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var output bytes.Buffer
+
+			if err := WriteSessionList(&output, session.ListReport{Sessions: test.sessions, SharedIDs: session.SharedIDs{"twin": {}}}, false); err != nil {
+				t.Fatal(err)
+			}
+
+			if output.String() != test.want {
+				t.Errorf("output =\n%s\nwant\n%s", output.String(), test.want)
+			}
+		})
 	}
 }
 
