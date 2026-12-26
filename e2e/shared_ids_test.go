@@ -41,7 +41,7 @@ func TestTextShowsThePathOfASessionThatSharesItsID(t *testing.T) {
 		{name: "search a session with its own ID", args: []string{"search", "from c"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			text := runEsheep(t, env, append(append([]string{"sessions"}, test.args...), "--harness", "claude")...)
+			text := runEsheep(t, env, append([]string{"sessions"}, test.args...)...)
 			assertSuccess(t, text)
 			var printed []string
 			for line := range strings.Lines(text.stdout) {

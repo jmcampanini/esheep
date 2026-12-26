@@ -48,11 +48,11 @@ func WriteSessionList(writer io.Writer, report session.ListReport, color bool) e
 			dashIfEmpty(clean(entry.Title)),
 		}
 		if showPaths {
-			path := ""
+			path := "-"
 			if report.SharedIDs.Has(entry.ID) {
 				path = clean(entry.Path)
 			}
-			row = append(row, dashIfEmpty(path))
+			row = append(row, path)
 		}
 		rows = append(rows, row)
 	}
@@ -246,13 +246,11 @@ func writeSessionHeader(writer io.Writer, entry session.Session, showPath bool) 
 	}
 	header = append(header, sessionArchiveState(entry))
 	header = append(header, "origin="+formatOrigin(string(entry.Origin.Kind), entry.Origin.Evidence))
-	if _, err := fmt.Fprintln(writer, strings.Join(header, "  ")); err != nil {
-		return err
+	text := strings.Join(header, "  ") + "\n"
+	if showPath {
+		text += clean(entry.Path) + "\n"
 	}
-	if !showPath {
-		return nil
-	}
-	_, err := fmt.Fprintln(writer, clean(entry.Path))
+	_, err := io.WriteString(writer, text)
 	return err
 }
 
