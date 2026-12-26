@@ -1,0 +1,72 @@
+Search session transcripts for matching events. The pattern is a
+case-insensitive Go regexp, optional with a tool filter, run against decoded
+messages, tool arguments, and tool results. Thinking and some other records
+are not decoded; --raw searches the original lines. Hits give a line in the
+canonical transcript file, which esheep only reads.
+
+Usage:
+  esheep sessions search [pattern] [flags]
+
+Session filters:
+  --id stringArray          only these exact session IDs; repeat or use commas
+  --exclude-id stringArray  never these exact session IDs, even with --id
+  --harness strings         chatgpt-work, claude, claude-cowork, codex, pi
+  --project string          sessions with this text in any project path
+  --archive-state string    all, active, or archived (default all)
+  --since string            7d, 36h, 2026-01-02, or 2026-01-02T15:04:05Z onward
+  --until string            before a --since form; a date ends with that day
+  --subagents               add subagent sessions, left out by default
+
+Event filters:
+  --role strings          user, assistant, tool (default all); repeat or commas
+  --tool string           this tool's calls and results
+  --arg PATH=VALUE        calls where PATH=VALUE holds; repeat to require all
+  --errors                only failed tool results
+  --sandbox string        commands run inside, outside, or unknown
+  --escalation-requested  commands that asked for more access
+  --script-calls          add commands and MCP calls scripts ran without failing
+  --raw                   match undecoded lines
+
+Paging and output:
+  --limit int      sessions per page (default 10)
+  --hit-limit int  hits per session (default 5)
+  --from-end       keep each session's last hits, not its first
+  --cursor string  the next page after this cursor
+  --all            every session and hit; no default text cap
+  --full-text      add each hit's recorded text
+  --max-bytes int  cap each hit's full text in bytes (default 24000)
+  --json           emit one JSON document
+  -h, --help       help for search
+
+Global Flags:
+      --claude-cowork-sessions-path string   local session root for Claude
+                                             Cowork; empty disables discovery
+      --claude-sessions-path string          session transcript root for
+                                             Claude Code
+      --codex-home string                    Codex home containing
+                                             sessions and
+                                             archived_sessions for Codex
+                                             and local ChatGPT Work
+      --color string                         color human output: auto,
+                                             always, or never (default "auto")
+      --config string                        path to the configuration
+                                             file (replaces discovered files)
+      --pi-sessions-path string              session transcript root for Pi
+
+Examples:
+  esheep sessions search '\bgit push' --tool Bash --since 7d
+  esheep sessions search --tool Skill --arg skill=pr-loop
+  esheep sessions search --errors --since 7d --json
+  esheep sessions search . --id SESSION_ID --hit-limit 50
+  esheep sessions search timeout --since 7d --cursor CURSOR
+  First user event of each session, then the last assistant event:
+  esheep sessions search . --role user --hit-limit 1 --full-text
+  esheep sessions search . --role assistant --hit-limit 1 --from-end --full-text
+
+Reference:
+  esheep help search      What sessions search matches and how it pages
+  esheep help filters     Which sessions and events list and search select
+  esheep help output      Text and JSON reports, streams, and color
+  esheep help harnesses   What esheep reads for each harness
+  esheep help origin      Who started a session and what produced an event
+  esheep help exit-codes  Exit statuses and the failure format

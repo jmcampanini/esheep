@@ -1,0 +1,6 @@
+{"type":"session_meta","timestamp":"2026-08-20T10:01:00Z","payload":{"id":"build","timestamp":"2026-08-20T10:01:00Z","cwd":"/demo","originator":"codex_cli_rs"}}
+{"type":"response_item","timestamp":"2026-08-20T10:01:00Z","payload":{"type":"message","role":"user","internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]},"content":[{"type":"input_text","text":"Which tests failed?"}]}}
+{"type":"response_item","timestamp":"2026-08-20T10:01:01Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The search tests failed."}]}}
+{"type":"response_item","timestamp":"2026-08-20T10:01:02Z","payload":{"type":"message","role":"user","internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]},"content":[{"type":"input_text","text":"Run them again."}]}}
+{"type":"event_msg","timestamp":"2026-08-20T10:01:03Z","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"setup","command":["make","setup"],"status":"completed","exit_code":0,"aggregated_output":"ready"}}}
+{"type":"event_msg","timestamp":"2026-08-20T10:01:04Z","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"retry","command":["make","test"],"status":"failed","exit_code":1,"aggregated_output":"search: missing index"}}}

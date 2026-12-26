@@ -1,0 +1,9 @@
+Matched 1 of 1 searched session and 3 hits; showing 1 session and 2 hits.
+Sources: claude 1, claude-cowork 0, codex 0, pi 0.
+ID "example": matched: $HOME/claude/demo/example.jsonl has a matching event.
+
+claude  2026-08-20 10:00  /demo  active  origin=unknown
+$HOME/claude/demo/example.jsonl
+  :1      user       2026-08-20 10:00:00  origin=unknown  Which tests failed?
+  :2      assistant  2026-08-20 10:00:01  origin=agent  The search tests failed.
+  1 more hit in this session
